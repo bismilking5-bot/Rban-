@@ -74,21 +74,22 @@ class RacingRenderer(
         val white = upload(Bitmap.createBitmap(
             intArrayOf(0xFFE6E6DB.toInt()), 1, 1, Bitmap.Config.ARGB_8888))
         val wheels = listOf(-.88f, .88f).flatMap { z ->
-            listOf(-.82f, .82f).map { x ->
+            listOf(-.74f, .74f).map { x ->
                 Geometry.box(x,.35f,z,.22f,.55f,.55f, IntArray(6){wheel},
                     floatArrayOf(.15f,.15f,1f,1f,.15f,.15f))
             }
         }
         cars.clear()
-        for (c in listOf("red","blue","yellow")) {
+        for ((c, paint) in listOf("red" to 0xFFD90A1E, "blue" to 0xFF0A55E0, "yellow" to 0xFFF2B200)) {
             val rear = load("${c}_rear")
             val front = load("${c}_front")
             val side = load("${c}_side")
-            val top = load("${c}_top")
-            val roof = load("${c}_roof")
+            val px = IntArray(16) { if (it in 5..6 || it in 9..10) 0xFFF0F0F0.toInt() else paint.toInt() }
+            val top = upload(Bitmap.createBitmap(px, 16, 1, Bitmap.Config.ARGB_8888))
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
             cars.add(listOf(
-                Geometry.box(0f,.62f,0f,1.55f,.55f,2.8f, intArrayOf(rear,front,side,side,top,top)),
-                Geometry.box(0f,1.08f,-.12f,1.12f,.55f,1.45f, intArrayOf(glass,glass,glass,glass,roof,roof))
+                Geometry.box(0f,.62f,0f,1.55f,.55f,2.8f, intArrayOf(rear,front,side,side,top,top), tx=.92f, tz=.96f),
+                Geometry.box(0f,1.12f,.15f,1.35f,.45f,1.6f, intArrayOf(glass,glass,glass,glass,top,top), tx=.8f, tz=.55f)
             ) + wheels)
         }
         traffic.clear()
@@ -106,8 +107,9 @@ class RacingRenderer(
             val z = 12f - i * 5f
             for (side in listOf(-1f,1f)) {
                 val x = side * (7f + (i % 3) * 1.5f)
-                scenery.add(Geometry.box(x,.65f,z,.45f,1.3f,.45f, IntArray(6){bark}))
-                scenery.add(Geometry.box(x,1.8f,z,2.3f,2.5f,2.3f, IntArray(6){leaves}))
+                scenery.add(Geometry.box(x,1f,z,.4f,2f,.4f, IntArray(6){bark}))
+                scenery.add(Geometry.box(x,2.5f,z,2.4f,1.4f,2.4f, IntArray(6){leaves}, tx=.7f, tz=.7f))
+                scenery.add(Geometry.box(x,3.8f,z,1.6f,1.4f,1.6f, IntArray(6){leaves}, tx=.2f, tz=.2f))
             }
         }
     }
@@ -133,7 +135,7 @@ class RacingRenderer(
         draw(ground,0f,0f,0f,scroll)
         draw(road,0f,0f,0f,scroll)
         scenery.forEachIndexed { index, geo ->
-            val zBase = 12f-(index/4)*5f
+            val zBase = 12f-(index/6)*5f
             val z = (zBase+90f+roadOffset).mod(110f)-90f
             draw(geo,0f,0f,z-zBase)
         }
@@ -163,7 +165,7 @@ class RacingRenderer(
         while (iterator.hasNext()) {
             val car = iterator.next()
             car.z += speed*dt*.72f
-            if (car.z in -1.3f..4.1f && abs(car.x-playerX) < 1.75f) {
+            if (car.z in -1.3f..4.1f && abs(car.x-playerX) < 1.65f) {
                 crashed = true
                 running = false
             }
