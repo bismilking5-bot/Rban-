@@ -18,7 +18,6 @@ class RacingGLView(context: Context) : GLSurfaceView(context) {
         }
 
         setRenderer(gameRenderer)
-
         renderMode = RENDERMODE_CONTINUOUSLY
     }
 
@@ -46,21 +45,18 @@ class RacingGLView(context: Context) : GLSurfaceView(context) {
         }
     }
 
-    // Pause current race
     fun pauseRace() {
         queueEvent {
             gameRenderer.pauseRace()
         }
     }
 
-    // Continue current race
     fun resumeRace() {
         queueEvent {
             gameRenderer.resumeRace()
         }
     }
 
-    // 0 = Easy, 1 = Medium, 2 = Hard
     fun setDifficulty(level: Int) {
         queueEvent {
             gameRenderer.setDifficulty(level)
