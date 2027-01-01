@@ -41,7 +41,8 @@ class Geometry(vertices: FloatArray, uvs: FloatArray, private val tex: IntArray,
         // faces: rear, front, left, right, top, bottom
         fun box(cx: Float, cy: Float, cz: Float, sx: Float, sy: Float, sz: Float,
                 tex: IntArray,
-                shade: FloatArray = floatArrayOf(1f,.8f,.75f,.75f,1f,.4f)): Geometry {
+                shade: FloatArray = floatArrayOf(1f,.8f,.75f,.75f,1f,.4f),
+                tx: Float = 1f, tz: Float = 1f): Geometry {
             val x0=cx-sx/2; val x1=cx+sx/2
             val y0=cy-sy/2; val y1=cy+sy/2
             val z0=cz-sz/2; val z1=cz+sz/2
@@ -52,9 +53,13 @@ class Geometry(vertices: FloatArray, uvs: FloatArray, private val tex: IntArray,
                 x1,y0,z1, x1,y0,z0, x1,y1,z0, x1,y0,z1, x1,y1,z0, x1,y1,z1,
                 x0,y1,z1, x1,y1,z1, x1,y1,z0, x0,y1,z1, x1,y1,z0, x0,y1,z0,
                 x0,y0,z0, x1,y0,z0, x1,y0,z1, x0,y0,z0, x1,y0,z1, x0,y0,z1)
+            // upar wala hissa chhota karke dhalaan banana
+            for (i in v.indices step 3) if (v[i+1] == y1) {
+                v[i] = cx+(v[i]-cx)*tx
+                v[i+2] = cz+(v[i+2]-cz)*tz
+            }
             val face = floatArrayOf(0f,1f, 1f,1f, 1f,0f, 0f,1f, 1f,0f, 0f,0f)
             val uvs = FloatArray(72) { face[it % 12] }
-            // right side mirror, taaki car ka aage wala hissa aage rahe
             for (i in 36 until 48 step 2) uvs[i] = 1f - uvs[i]
             return Geometry(v, uvs, tex, shade)
         }
