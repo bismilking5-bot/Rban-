@@ -17,6 +17,10 @@ class RacingRenderer(
 ) : GLSurfaceView.Renderer {
     @Volatile var steer = 0f
     @Volatile var nitro = false
+    // GUI hooks (defaults = original gameplay)
+    @Volatile var paused = false
+    @Volatile var spawnInterval = 1.65f
+    val nitroFuel get() = fuel
     private var program = 0
     private val projection = FloatArray(16)
     private val view = FloatArray(16)
@@ -43,8 +47,6 @@ class RacingRenderer(
     private lateinit var moon: Geometry
     private lateinit var star: Geometry
     private lateinit var drop: Geometry
-    private lateinit var barBack: Geometry
-    private lateinit var barFill: Geometry
     private val stars = List(70) { Random.nextFloat()*200f-100f to Random.nextFloat()*45f+12f }
     private val rain = List(160) { Triple(Random.nextFloat()*30f-15f, Random.nextFloat()*12f, Random.nextFloat()*35f-28f) }
 
@@ -122,8 +124,6 @@ class RacingRenderer(
         })
         star = panel(.5f,0f,.5f, solid(0xFFFFFFFF))
         drop = panel(.025f,0f,.7f, solid(0xFFB8CCE8))
-        barBack = Geometry.quad(0f,0f,0f,1f,1f, solid(0xFF182538), 1f,1f)
-        barFill = Geometry.quad(0f,0f,0f,1f,1f, solid(0xFF21D4FF), 1f,1f)
 
         val glass = load("glass")
         val wheel = load("wheel")
@@ -181,8 +181,8 @@ class RacingRenderer(
         val now = System.nanoTime()
         val dt = if (lastTime == 0L) .016f else ((now-lastTime)/1e9f).coerceIn(0f,.05f)
         lastTime = now
-        clock += dt
-        if (running && !crashed) update(dt)
+        if (!paused) clock += dt
+        if (running && !crashed && !paused) update(dt)
 
         // 90 second ka din-raat, har minute ke aakhir mein baarish
         val angle = (clock % 90f)/90f * 2f*PI.toFloat()
@@ -241,20 +241,6 @@ class RacingRenderer(
             rain.forEach { draw(drop, it.first, (it.second-clock*18f).mod(12f), it.third) }
         }
 
-        // nitro meter (screen ke upar beech mein)
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        GLES20.glUniformMatrix4fv(uniform("uVP"),1,false,identity,0)
-        GLES20.glUniform3f(uniform("uLight"),1f,1f,1f)
-        for ((geo, width) in listOf(barBack to 1f, barFill to fuel)) {
-            Matrix.setIdentityM(model,0)
-            Matrix.translateM(model,0,-.2f,.80f,0f)
-            Matrix.scaleM(model,0,.4f*width,1f,1f)
-            // quad zameen par hai, isliye seedha khada karo
-            Matrix.rotateM(model,0,90f,1f,0f,0f)
-            Matrix.scaleM(model,0,1f,1f,.05f)
-            geo.draw(program,model,0f)
-        }
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         hud(speed,score,crashed)
     }
 
@@ -266,7 +252,7 @@ class RacingRenderer(
         roadOffset += speed*dt
         score += speed*dt*.8f
         spawnTimer += dt
-        if (spawnTimer > 1.65f) {
+        if (spawnTimer > spawnInterval) {
             spawnTimer = 0f
             val x = listOf(-2.2f,0f,2.2f).random()
             traffic.add(TrafficCar(x,-65f,cars[Random.nextInt(1,3)]))
@@ -292,6 +278,12 @@ class RacingRenderer(
         spawnTimer = 0f
         fuel = 1f
         traffic.clear()
+    }
+
+    // menu ke liye khali road
+    fun resetIdle() {
+        startRace()
+        running = false
     }
 
     private fun createProgram(vertex: String, fragment: String): Int {
