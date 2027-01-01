@@ -49,8 +49,8 @@ class RacingRenderer(
         )
         GLES20.glUseProgram(program)
 
-        road = Geometry.quad(-5f,0f,18f, 5f,0f,-90f, floatArrayOf(.12f,.14f,.17f,1f))
-        ground = Geometry.quad(-80f,-.12f,20f, 80f,-.12f,-100f, floatArrayOf(.12f,.28f,.18f,1f))
+        road = Geometry.quad(-5f,0f,18f, 5f,-90f, floatArrayOf(.12f,.14f,.17f,1f))
+        ground = Geometry.quad(-80f,-.12f,20f, 80f,-100f, floatArrayOf(.12f,.28f,.18f,1f))
         playerBody = carBody(floatArrayOf(.9f,.035f,.12f,1f))
         playerCabin = Geometry.box(0f,1.08f,-.12f,1.12f,.55f,1.45f, floatArrayOf(.68f,.03f,.09f,1f))
         playerGlass = Geometry.box(0f,1.12f,-.14f,1.14f,.34f,1.30f, floatArrayOf(.10f,.30f,.42f,1f))
