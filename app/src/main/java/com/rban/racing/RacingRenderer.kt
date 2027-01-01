@@ -19,12 +19,10 @@ class RacingRenderer(
 
     @Volatile var steer = 0f
     @Volatile var nitro = false
-
-    // NEW: Pause and difficulty controls
     @Volatile var paused = false
 
     // 0 = Easy, 1 = Medium, 2 = Hard
-    @Volatile var difficulty = 1
+    @Volatile private var difficultyLevel = 1
 
     private var program = 0
 
@@ -32,6 +30,8 @@ class RacingRenderer(
     private val view = FloatArray(16)
     private val model = FloatArray(16)
     private val vp = FloatArray(16)
+    private val mvp = FloatArray(16)
+
     private val identity = FloatArray(16).also {
         Matrix.setIdentityM(it, 0)
     }
@@ -130,6 +130,7 @@ class RacingRenderer(
         upload(
             context.assets.open("textures/$name.png").use {
                 BitmapFactory.decodeStream(it)
+                    ?: error("Cannot decode texture: $name")
             }
         )
 
@@ -143,7 +144,6 @@ class RacingRenderer(
         )
 
         draw(Canvas(bmp), Paint())
-
         return upload(bmp)
     }
 
@@ -263,9 +263,50 @@ class RacingRenderer(
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
         program = createProgram(
-            "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; void main(){ vec4 w=uMVP*aPosition; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
+            """
+            attribute vec4 aPosition;
+            attribute vec2 aUv;
+            uniform mat4 uMVP;
+            uniform mat4 uVP;
+            uniform float uScroll;
+            uniform float uCurve;
+            uniform float uHill;
+            varying vec2 vUv;
+            varying float vD;
 
-            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; varying vec2 vUv; varying float vD; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<0.5) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f),1.0); }"
+            void main() {
+                vec4 w = uMVP * aPosition;
+                float d = max(0.0, -w.z);
+                w.x += uCurve * d * d;
+                w.y += uHill * d * d;
+                vD = d;
+                vUv = aUv + vec2(0.0, uScroll);
+                gl_Position = uVP * w;
+            }
+            """.trimIndent(),
+
+            """
+            precision mediump float;
+            uniform sampler2D uTex;
+            uniform float uShade;
+            uniform float uFog;
+            uniform vec3 uLight;
+            uniform vec3 uSky;
+            varying vec2 vUv;
+            varying float vD;
+
+            void main() {
+                vec4 c = texture2D(uTex, vUv);
+                if(c.a < 0.5) discard;
+
+                float f = clamp((vD - 30.0) / 60.0, 0.0, 1.0) * uFog;
+
+                gl_FragColor = vec4(
+                    mix(c.rgb * uShade * uLight, uSky, f),
+                    1.0
+                );
+            }
+            """.trimIndent()
         )
 
         GLES20.glUseProgram(program)
@@ -336,9 +377,7 @@ class RacingRenderer(
         val wheel = load("wheel")
 
         val wheels = listOf(-.88f, .88f).flatMap { z ->
-
             listOf(-.74f, .74f).map { x ->
-
                 Geometry.box(
                     x, .35f, z,
                     .22f, .55f, .55f,
@@ -365,11 +404,9 @@ class RacingRenderer(
             val side = load("${c}_side")
 
             val top = paintTexture { cv, p ->
-
                 cv.drawColor(paint.toInt())
 
                 p.color = 0xFFF0F0F0.toInt()
-
                 cv.drawRect(80f, 0f, 112f, 256f, p)
                 cv.drawRect(144f, 0f, 176f, 256f, p)
             }
@@ -417,7 +454,6 @@ class RacingRenderer(
         for (i in 0 until 36) {
             for (side in listOf(-1f, 1f)) {
                 for (col in 0 until 3) {
-
                     trees.add(
                         Tree(
                             side * (
@@ -443,11 +479,7 @@ class RacingRenderer(
         h: Int
     ) {
 
-        GLES20.glViewport(
-            0, 0,
-            max(1, w),
-            max(1, h)
-        )
+        GLES20.glViewport(0, 0, max(1, w), max(1, h))
 
         Matrix.perspectiveM(
             projection,
@@ -478,12 +510,21 @@ class RacingRenderer(
     ) {
 
         Matrix.setIdentityM(model, 0)
-
         Matrix.translateM(model, 0, x, y, z)
-
         Matrix.scaleM(model, 0, sx, sy, sx)
 
-        geo.draw(program, model, 0f)
+        Matrix.multiplyMM(
+            mvp, 0,
+            model, 0,
+            identity, 0
+        )
+
+        GLES20.glUniformMatrix4fv(
+            uniform("uMVP"),
+            1, false, mvp, 0
+        )
+
+        geo.draw(program, identity, 0f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -499,7 +540,6 @@ class RacingRenderer(
 
         lastTime = now
 
-        // NEW: Pause freezes game clock and gameplay
         if (!paused) {
             clock += dt
         }
@@ -518,7 +558,6 @@ class RacingRenderer(
             (1f - abs(sin(angle)) * 3f).coerceIn(0f, 1f)
 
         val raining = clock % 60f > 35f
-
         val dim = if (raining) .65f else 1f
 
         val sky = floatArrayOf(
@@ -572,39 +611,19 @@ class RacingRenderer(
 
         if (day < .35f && !raining) {
             stars.forEach {
-                draw(star, it.first, it.second, -150f)
+                draw(it.let { _ -> star }, it.first, it.second, -150f)
             }
         }
 
         if (!raining) {
-
-            draw(
-                sun,
-                -cos(angle) * 65f,
-                sin(angle) * 45f,
-                -150f
-            )
-
-            draw(
-                moon,
-                cos(angle) * 65f,
-                -sin(angle) * 45f,
-                -150f
-            )
+            draw(sun, -cos(angle) * 65f, sin(angle) * 45f, -150f)
+            draw(moon, cos(angle) * 65f, -sin(angle) * 45f, -150f)
         }
 
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
 
-        set(
-            "uCurve",
-            sin(roadOffset * .007f) * .0032f
-        )
-
-        set(
-            "uHill",
-            sin(roadOffset * .012f) * .0016f
-        )
-
+        set("uCurve", sin(roadOffset * .007f) * .0032f)
+        set("uHill", sin(roadOffset * .012f) * .0016f)
         set("uFog", 1f)
 
         val light = (.3f + .7f * day) * dim
@@ -617,25 +636,18 @@ class RacingRenderer(
         )
 
         for (i in 0 until 23) {
-
-            val z =
-                -100f + (i * 5f + roadOffset).mod(115f)
-
+            val z = -100f + (i * 5f + roadOffset).mod(115f)
             draw(ground, 0f, 0f, z)
             draw(road, 0f, 0f, z)
         }
 
         for (i in 0 until 18) {
-
-            val z =
-                -95f + (i * 6f + roadOffset).mod(108f)
-
+            val z = -95f + (i * 6f + roadOffset).mod(108f)
             draw(lane, -1.1f, 0f, z)
             draw(lane, 1.1f, 0f, z)
         }
 
         trees.forEach {
-
             draw(
                 it.geo,
                 it.x,
@@ -652,8 +664,10 @@ class RacingRenderer(
             }
         }
 
-        cars[0].forEach {
-            draw(it, playerX, 0f, 1.4f)
+        if (cars.isNotEmpty()) {
+            cars[0].forEach {
+                draw(it, playerX, 0f, 1.4f)
+            }
         }
 
         set("uFog", 0f)
@@ -661,14 +675,12 @@ class RacingRenderer(
         set("uHill", 0f)
 
         if (raining) {
-
             GLES20.glUniform3f(
                 uniform("uLight"),
                 .8f, .85f, 1f
             )
 
             rain.forEach {
-
                 draw(
                     drop,
                     it.first,
@@ -678,7 +690,6 @@ class RacingRenderer(
             }
         }
 
-        // Nitro meter
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
 
         GLES20.glUniformMatrix4fv(
@@ -695,28 +706,12 @@ class RacingRenderer(
             barBack to 1f,
             barFill to fuel
         )) {
-
             Matrix.setIdentityM(model, 0)
 
-            Matrix.translateM(
-                model, 0,
-                -.2f, .80f, 0f
-            )
-
-            Matrix.scaleM(
-                model, 0,
-                .4f * width, 1f, 1f
-            )
-
-            Matrix.rotateM(
-                model, 0,
-                90f, 1f, 0f, 0f
-            )
-
-            Matrix.scaleM(
-                model, 0,
-                1f, 1f, .05f
-            )
+            Matrix.translateM(model, 0, -.2f, .80f, 0f)
+            Matrix.scaleM(model, 0, .4f * width, 1f, 1f)
+            Matrix.rotateM(model, 0, 90f, 1f, 0f, 0f)
+            Matrix.scaleM(model, 0, 1f, 1f, .05f)
 
             geo.draw(program, model, 0f)
         }
@@ -728,26 +723,25 @@ class RacingRenderer(
 
     private fun update(dt: Float) {
 
-        // NEW: Difficulty values
-        val baseSpeed = when (difficulty) {
+        val baseSpeed = when (difficultyLevel) {
             0 -> 27f
             2 -> 40f
             else -> 34f
         }
 
-        val boostSpeed = when (difficulty) {
+        val boostSpeed = when (difficultyLevel) {
             0 -> 45f
             2 -> 62f
             else -> 55f
         }
 
-        val spawnInterval = when (difficulty) {
+        val spawnInterval = when (difficultyLevel) {
             0 -> 2.1f
             2 -> 1.25f
             else -> 1.65f
         }
 
-        val trafficMultiplier = when (difficulty) {
+        val trafficMultiplier = when (difficultyLevel) {
             0 -> .65f
             2 -> .82f
             else -> .72f
@@ -770,13 +764,10 @@ class RacingRenderer(
         ).coerceIn(-3f, 3f)
 
         roadOffset += speed * dt
-
         score += speed * dt * .8f
-
         spawnTimer += dt
 
         if (spawnTimer > spawnInterval) {
-
             spawnTimer = 0f
 
             val x = listOf(-2.2f, 0f, 2.2f).random()
@@ -793,7 +784,6 @@ class RacingRenderer(
         val iterator = traffic.iterator()
 
         while (iterator.hasNext()) {
-
             val car = iterator.next()
 
             car.z += speed * dt * trafficMultiplier
@@ -802,7 +792,6 @@ class RacingRenderer(
                 car.z in -1.3f..4.1f &&
                 abs(car.x - playerX) < 1.65f
             ) {
-
                 crashed = true
                 running = false
             }
@@ -814,7 +803,6 @@ class RacingRenderer(
     }
 
     fun startRace() {
-
         running = true
         paused = false
         crashed = false
@@ -827,9 +815,9 @@ class RacingRenderer(
         fuel = 1f
 
         traffic.clear()
+        lastTime = System.nanoTime()
     }
 
-    // NEW: Public pause controls
     fun pauseRace() {
         paused = true
         nitro = false
@@ -844,7 +832,7 @@ class RacingRenderer(
     }
 
     fun setDifficulty(level: Int) {
-        difficulty = level.coerceIn(0, 2)
+        difficultyLevel = level.coerceIn(0, 2)
     }
 
     private fun createProgram(
@@ -853,11 +841,23 @@ class RacingRenderer(
     ): Int {
 
         fun shader(type: Int, src: String): Int {
-
             val s = GLES20.glCreateShader(type)
-
             GLES20.glShaderSource(s, src)
             GLES20.glCompileShader(s)
+
+            val status = IntArray(1)
+            GLES20.glGetShaderiv(
+                s,
+                GLES20.GL_COMPILE_STATUS,
+                status,
+                0
+            )
+
+            if (status[0] == 0) {
+                val error = GLES20.glGetShaderInfoLog(s)
+                GLES20.glDeleteShader(s)
+                error("Shader compile failed: $error")
+            }
 
             return s
         }
@@ -875,6 +875,21 @@ class RacingRenderer(
         )
 
         GLES20.glLinkProgram(p)
+
+        val status = IntArray(1)
+
+        GLES20.glGetProgramiv(
+            p,
+            GLES20.GL_LINK_STATUS,
+            status,
+            0
+        )
+
+        if (status[0] == 0) {
+            val error = GLES20.glGetProgramInfoLog(p)
+            GLES20.glDeleteProgram(p)
+            error("Program link failed: $error")
+        }
 
         return p
     }
