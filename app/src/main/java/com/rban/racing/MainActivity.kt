@@ -14,9 +14,6 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var gameView: RacingGLView
-    private lateinit var speedText: TextView
-    private lateinit var scoreText: TextView
-    private lateinit var message: TextView
     private var started = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,48 +30,36 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(gameView, FrameLayout.LayoutParams(-1,-1))
 
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(24,14,24,8)
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val brand = TextView(this).apply {
-            text = "RBAN RACING  |  BY BISMIL"
-            textSize = 17f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-        }
-        speedText = hudText("0 KM/H")
-        scoreText = hudText("SCORE 0")
+        val top = LinearLayout(this).apply { setPadding(24,14,24,8) }
+        val brand = hudText("RBAN RACING  |  BY BISMIL")
+        val speedText = hudText("0 KM/H")
+        val scoreText = hudText("SCORE 0")
         top.addView(brand, LinearLayout.LayoutParams(0,-2,1f))
         top.addView(speedText)
         top.addView(scoreText)
         root.addView(top, FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
 
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            setPadding(18,8,18,20)
-        }
         val left = controlButton("◀")
         val nitro = controlButton("NITRO")
         val right = controlButton("▶")
-        controls.addView(left, LinearLayout.LayoutParams(dp(96),dp(68)).apply { marginEnd = dp(18) })
-        controls.addView(nitro, LinearLayout.LayoutParams(dp(120),dp(68)).apply { marginEnd = dp(18) })
-        controls.addView(right, LinearLayout.LayoutParams(dp(96),dp(68)))
-        root.addView(controls, FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        val steering = LinearLayout(this)
+        steering.addView(left, LinearLayout.LayoutParams(dp(96),dp(68)).apply { marginEnd = dp(18) })
+        steering.addView(right, LinearLayout.LayoutParams(dp(96),dp(68)))
+        root.addView(steering, FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.LEFT).apply {
+            setMargins(dp(24),0,0,dp(16))
+        })
+        root.addView(nitro, FrameLayout.LayoutParams(dp(120),dp(68),Gravity.BOTTOM or Gravity.RIGHT).apply {
+            setMargins(0,0,dp(24),dp(16))
+        })
 
         bindHold(left, { gameView.setSteer(-1f) }, { gameView.setSteer(0f) })
         bindHold(right, { gameView.setSteer(1f) }, { gameView.setSteer(0f) })
         bindHold(nitro, { gameView.setNitro(true) }, { gameView.setNitro(false) })
 
-        message = TextView(this).apply {
-            text = "TAP TO START"
+        val message = hudText("TAP TO START").apply {
             textSize = 26f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
             setBackgroundColor(0xB9000000.toInt())
-            typeface = Typeface.DEFAULT_BOLD
             setPadding(30,24,30,24)
         }
         root.addView(message, FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
@@ -102,7 +87,7 @@ class MainActivity : Activity() {
 
     private fun hudText(value: String) = TextView(this).apply {
         text = value
-        textSize = 15f
+        textSize = 16f
         setTextColor(Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         setPadding(14,4,14,4)
