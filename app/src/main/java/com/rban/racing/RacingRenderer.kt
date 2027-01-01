@@ -1,16 +1,14 @@
 package com.rban.racing
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.*
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.*
 import kotlin.random.Random
 
 class RacingRenderer(
@@ -24,7 +22,7 @@ class RacingRenderer(
     private val view = FloatArray(16)
     private val model = FloatArray(16)
     private val vp = FloatArray(16)
-    private val mvp = FloatArray(16)
+    private val identity = FloatArray(16).also { Matrix.setIdentityM(it,0) }
     private var lastTime = 0L
     private var running = false
     private var crashed = false
@@ -33,14 +31,25 @@ class RacingRenderer(
     private var playerX = 0f
     private var roadOffset = 0f
     private var spawnTimer = 0f
+    private var clock = 10f
+    private var fuel = 1f
     private val traffic = mutableListOf<TrafficCar>()
-    private val scenery = mutableListOf<Geometry>()
-    private val laneMarks = mutableListOf<Geometry>()
     private val cars = mutableListOf<List<Geometry>>()
+    private val trees = mutableListOf<Tree>()
     private lateinit var road: Geometry
     private lateinit var ground: Geometry
+    private lateinit var lane: Geometry
+    private lateinit var sun: Geometry
+    private lateinit var moon: Geometry
+    private lateinit var star: Geometry
+    private lateinit var drop: Geometry
+    private lateinit var barBack: Geometry
+    private lateinit var barFill: Geometry
+    private val stars = List(70) { Random.nextFloat()*200f-100f to Random.nextFloat()*45f+12f }
+    private val rain = List(160) { Triple(Random.nextFloat()*30f-15f, Random.nextFloat()*12f, Random.nextFloat()*35f-28f) }
 
     data class TrafficCar(var x: Float, var z: Float, val parts: List<Geometry>)
+    data class Tree(val x: Float, val z: Float, val size: Float, val geo: Geometry)
 
     private fun upload(bmp: Bitmap): Int {
         val id = IntArray(1)
@@ -58,21 +67,66 @@ class RacingRenderer(
     private fun load(name: String): Int =
         upload(context.assets.open("textures/$name.png").use { BitmapFactory.decodeStream(it) })
 
+    private fun paintTexture(draw: (Canvas, Paint) -> Unit): Int {
+        val bmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bmp), Paint())
+        return upload(bmp)
+    }
+
+    private fun solid(color: Long) = paintTexture { c, _ -> c.drawColor(color.toInt()) }
+
+    // asli jaisa ped: tana aur hazaron patte
+    private fun treeTexture(pine: Boolean) = paintTexture { c, p ->
+        val r = Random(if (pine) 7 else 21)
+        p.color = 0xFF4E3524.toInt()
+        c.drawRect(116f, 130f, 140f, 256f, p)
+        repeat(1400) {
+            val y = r.nextFloat()*190f + 12f
+            val half = if (pine) (y-5f)*.46f*(.65f+(y%48f)/110f)
+                else sqrt(max(0f, 1f-((y-105f)/98f).pow(2)))*108f
+            val x = 128f + (r.nextFloat()*2f-1f)*half
+            val g = 60 + r.nextInt(60) + ((200f-y)*.35f).toInt()
+            p.color = Color.rgb(g/4, g, g/5)
+            c.drawOval(x-7f, y-4f, x+7f, y+4f, p)
+        }
+    }
+
+    // khadi deewar jaisa panel (ped, sooraj, tare, baarish)
+    private fun panel(w: Float, y0: Float, h: Float, tex: Int, cross: Boolean = false): Geometry {
+        val a = w/2
+        val v = mutableListOf(-a,y0,0f, a,y0,0f, a,y0+h,0f, -a,y0,0f, a,y0+h,0f, -a,y0+h,0f)
+        val uv = mutableListOf(0f,1f, 1f,1f, 1f,0f, 0f,1f, 1f,0f, 0f,0f)
+        if (cross) {
+            v.addAll(listOf(0f,y0,-a, 0f,y0,a, 0f,y0+h,a, 0f,y0,-a, 0f,y0+h,a, 0f,y0+h,-a))
+            uv.addAll(uv.toList())
+        }
+        val n = if (cross) 2 else 1
+        return Geometry(v.toFloatArray(), uv.toFloatArray(), IntArray(n){tex}, FloatArray(n){1f})
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0.35f, 0.55f, 0.70f, 1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
-            "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform float uScroll; varying vec2 vUv; void main(){ vUv=aUv+vec2(0.0,uScroll); gl_Position=uMVP*aPosition; }",
-            "precision mediump float; uniform sampler2D uTex; uniform float uShade; varying vec2 vUv; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<0.5) discard; gl_FragColor=vec4(c.rgb*uShade,1.0); }"
+            "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; void main(){ vec4 w=uMVP*aPosition; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
+            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; varying vec2 vUv; varying float vD; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<0.5) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f),1.0); }"
         )
         GLES20.glUseProgram(program)
 
-        road = Geometry.quad(-5f,0f,18f, 5f,-90f, load("road"), 2f, 21.6f)
-        ground = Geometry.quad(-80f,-.12f,20f, 80f,-100f, load("grass"), 32f, 24f)
+        road = Geometry.quad(-5f,0f,0f, 5f,-5f, load("road"), 2f, 1f)
+        ground = Geometry.quad(-90f,-.12f,0f, 90f,-5f, load("grass"), 36f, 1f)
+        lane = Geometry.quad(-.06f,.02f,0f, .06f,-2.4f, solid(0xFFE6E6DB), 1f, 1f)
+        sun = panel(16f,-8f,16f, paintTexture { c,p -> p.color=0xFFFFD84A.toInt(); c.drawCircle(128f,128f,124f,p) })
+        moon = panel(12f,-6f,12f, paintTexture { c,p ->
+            p.color=0xFFE8EEFF.toInt(); c.drawCircle(128f,128f,124f,p)
+            p.xfermode=PorterDuffXfermode(PorterDuff.Mode.CLEAR); c.drawCircle(175f,100f,105f,p)
+        })
+        star = panel(.5f,0f,.5f, solid(0xFFFFFFFF))
+        drop = panel(.025f,0f,.7f, solid(0xFFB8CCE8))
+        barBack = Geometry.quad(0f,0f,0f,1f,1f, solid(0xFF182538), 1f,1f)
+        barFill = Geometry.quad(0f,0f,0f,1f,1f, solid(0xFF21D4FF), 1f,1f)
+
         val glass = load("glass")
         val wheel = load("wheel")
-        val white = upload(Bitmap.createBitmap(
-            intArrayOf(0xFFE6E6DB.toInt()), 1, 1, Bitmap.Config.ARGB_8888))
         val wheels = listOf(-.88f, .88f).flatMap { z ->
             listOf(-.74f, .74f).map { x ->
                 Geometry.box(x,.35f,z,.22f,.55f,.55f, IntArray(6){wheel},
@@ -84,82 +138,138 @@ class RacingRenderer(
             val rear = load("${c}_rear")
             val front = load("${c}_front")
             val side = load("${c}_side")
-            val px = IntArray(16) { if (it in 5..6 || it in 9..10) 0xFFF0F0F0.toInt() else paint.toInt() }
-            val top = upload(Bitmap.createBitmap(px, 16, 1, Bitmap.Config.ARGB_8888))
-            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            val top = paintTexture { cv,p ->
+                cv.drawColor(paint.toInt()); p.color=0xFFF0F0F0.toInt()
+                cv.drawRect(80f,0f,112f,256f,p); cv.drawRect(144f,0f,176f,256f,p)
+            }
             cars.add(listOf(
                 Geometry.box(0f,.62f,0f,1.55f,.55f,2.8f, intArrayOf(rear,front,side,side,top,top), tx=.92f, tz=.96f),
                 Geometry.box(0f,1.12f,.15f,1.35f,.45f,1.6f, intArrayOf(glass,glass,glass,glass,top,top), tx=.8f, tz=.55f)
             ) + wheels)
         }
+
+        val shapes = listOf(true,false).map { panel(3.6f, 0f, 5f, treeTexture(it), true) }
+        val r = Random(5)
+        trees.clear()
+        for (i in 0 until 36) for (side in listOf(-1f,1f)) for (col in 0 until 3) {
+            trees.add(Tree(
+                side*(6.8f + col*3.6f + r.nextFloat()*1.5f),
+                i*3f + r.nextFloat()*2f,
+                .8f + r.nextFloat()*.6f + col*.15f,
+                shapes[r.nextInt(2)]))
+        }
         traffic.clear()
-        laneMarks.clear()
-        for (i in 0 until 18) {
-            val z = 12f - i * 5.5f
-            for (x in listOf(-1.1f,1.1f)) {
-                laneMarks.add(Geometry.quad(x-.05f,.02f,z+1.2f, x+.05f,z-1.2f, white, 1f, 1f))
-            }
-        }
-        scenery.clear()
-        val bark = load("bark")
-        val leaves = load("leaves")
-        for (i in 0 until 22) {
-            val z = 12f - i * 5f
-            for (side in listOf(-1f,1f)) {
-                val x = side * (7f + (i % 3) * 1.5f)
-                scenery.add(Geometry.box(x,1f,z,.4f,2f,.4f, IntArray(6){bark}))
-                scenery.add(Geometry.box(x,2.5f,z,2.4f,1.4f,2.4f, IntArray(6){leaves}, tx=.7f, tz=.7f))
-                scenery.add(Geometry.box(x,3.8f,z,1.6f,1.4f,1.6f, IntArray(6){leaves}, tx=.2f, tz=.2f))
-            }
-        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
-        val width = max(1,w)
-        val height = max(1,h)
-        GLES20.glViewport(0,0,width,height)
-        Matrix.perspectiveM(projection,0,62f,width.toFloat()/height.toFloat(),.1f,180f)
+        GLES20.glViewport(0,0,max(1,w),max(1,h))
+        Matrix.perspectiveM(projection,0,62f,max(1,w).toFloat()/max(1,h),.1f,200f)
+    }
+
+    private fun uniform(name: String) = GLES20.glGetUniformLocation(program, name)
+    private fun set(name: String, v: Float) = GLES20.glUniform1f(uniform(name), v)
+    private fun mix(a: Float, b: Float, t: Float) = a+(b-a)*t
+
+    private fun draw(geo: Geometry, x: Float, y: Float, z: Float, sx: Float = 1f, sy: Float = 1f) {
+        Matrix.setIdentityM(model,0)
+        Matrix.translateM(model,0,x,y,z)
+        Matrix.scaleM(model,0,sx,sy,sx)
+        geo.draw(program,model,0f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
         val now = System.nanoTime()
-        val dt = if (lastTime == 0L) 0.016f
-            else ((now-lastTime)/1_000_000_000f).coerceIn(0f,.05f)
+        val dt = if (lastTime == 0L) .016f else ((now-lastTime)/1e9f).coerceIn(0f,.05f)
         lastTime = now
+        clock += dt
         if (running && !crashed) update(dt)
 
+        // 90 second ka din-raat, har minute ke aakhir mein baarish
+        val angle = (clock % 90f)/90f * 2f*PI.toFloat()
+        val day = (sin(angle)*2f+.5f).coerceIn(0f,1f)
+        val dusk = (1f-abs(sin(angle))*3f).coerceIn(0f,1f)
+        val raining = clock % 60f > 35f
+        val dim = if (raining) .65f else 1f
+        val sky = floatArrayOf(
+            mix(mix(.02f,.42f,day),.85f,dusk*.7f)*dim,
+            mix(mix(.03f,.64f,day),.45f,dusk*.7f)*dim,
+            mix(mix(.10f,.85f,day),.30f,dusk*.7f)*dim)
+        GLES20.glClearColor(sky[0],sky[1],sky[2],1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
         Matrix.setLookAtM(view,0, playerX*.18f,5.1f,9.5f, playerX*.10f,.5f,-13f, 0f,1f,0f)
         Matrix.multiplyMM(vp,0,projection,0,view,0)
-        val scroll = (roadOffset/5f) % 2f
-        draw(ground,0f,0f,0f,scroll)
-        draw(road,0f,0f,0f,scroll)
-        scenery.forEachIndexed { index, geo ->
-            val zBase = 12f-(index/6)*5f
-            val z = (zBase+90f+roadOffset).mod(110f)-90f
-            draw(geo,0f,0f,z-zBase)
+        GLES20.glUniformMatrix4fv(uniform("uVP"),1,false,vp,0)
+        GLES20.glUniform3fv(uniform("uSky"),1,sky,0)
+
+        // aasman
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        set("uCurve",0f); set("uHill",0f); set("uFog",0f)
+        GLES20.glUniform3f(uniform("uLight"),1f,1f,1f)
+        if (day < .35f && !raining) stars.forEach { draw(star,it.first,it.second,-150f) }
+        if (!raining) {
+            draw(sun, -cos(angle)*65f, sin(angle)*45f, -150f)
+            draw(moon, cos(angle)*65f, -sin(angle)*45f, -150f)
         }
-        laneMarks.forEachIndexed { i, geo ->
-            val base = 12f-(i/2)*5.5f
-            val z = (base+87f+roadOffset).mod(99f)-87f
-            draw(geo,0f,0f,z-base)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+
+        // tede-mede aur upar-neeche raaste
+        set("uCurve", sin(roadOffset*.007f)*.0032f)
+        set("uHill", sin(roadOffset*.012f)*.0016f)
+        set("uFog",1f)
+        val light = (.3f+.7f*day)*dim
+        GLES20.glUniform3f(uniform("uLight"), light, light, light + (1f-day)*.12f)
+        for (i in 0 until 23) {
+            val z = -100f + (i*5f+roadOffset).mod(115f)
+            draw(ground,0f,0f,z)
+            draw(road,0f,0f,z)
         }
-        traffic.forEach { drawCar(it.x,0f,it.z,it.parts) }
-        drawCar(playerX,0f,1.4f,cars[0])
+        for (i in 0 until 18) {
+            val z = -95f + (i*6f+roadOffset).mod(108f)
+            draw(lane,-1.1f,0f,z)
+            draw(lane,1.1f,0f,z)
+        }
+        trees.forEach {
+            draw(it.geo, it.x, -.1f, -95f+(it.z+roadOffset).mod(108f), it.size, it.size)
+        }
+        traffic.forEach { car -> car.parts.forEach { draw(it,car.x,0f,car.z) } }
+        cars[0].forEach { draw(it,playerX,0f,1.4f) }
+
+        set("uFog",0f); set("uCurve",0f); set("uHill",0f)
+        if (raining) {
+            GLES20.glUniform3f(uniform("uLight"),.8f,.85f,1f)
+            rain.forEach { draw(drop, it.first, (it.second-clock*18f).mod(12f), it.third) }
+        }
+
+        // nitro meter (screen ke upar beech mein)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glUniformMatrix4fv(uniform("uVP"),1,false,identity,0)
+        GLES20.glUniform3f(uniform("uLight"),1f,1f,1f)
+        for ((geo, width) in listOf(barBack to 1f, barFill to fuel)) {
+            Matrix.setIdentityM(model,0)
+            Matrix.translateM(model,0,-.2f,.80f,0f)
+            Matrix.scaleM(model,0,.4f*width,1f,1f)
+            // quad zameen par hai, isliye seedha khada karo
+            Matrix.rotateM(model,0,90f,1f,0f,0f)
+            Matrix.scaleM(model,0,1f,1f,.05f)
+            geo.draw(program,model,0f)
+        }
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         hud(speed,score,crashed)
     }
 
     private fun update(dt: Float) {
-        val targetSpeed = if (nitro) 48f else 34f
-        speed += (targetSpeed-speed)*dt*1.3f
+        val boost = nitro && fuel > 0f
+        fuel = (fuel + dt * if (boost) -.25f else if (nitro) 0f else .07f).coerceIn(0f,1f)
+        speed += ((if (boost) 55f else 34f)-speed)*dt*1.3f
         playerX = (playerX+steer*dt*7f).coerceIn(-3f,3f)
         roadOffset += speed*dt
         score += speed*dt*.8f
         spawnTimer += dt
         if (spawnTimer > 1.65f) {
             spawnTimer = 0f
-            val lane = listOf(-2.2f,0f,2.2f).random()
-            traffic.add(TrafficCar(lane,-65f,cars[Random.nextInt(1,3)]))
+            val x = listOf(-2.2f,0f,2.2f).random()
+            traffic.add(TrafficCar(x,-65f,cars[Random.nextInt(1,3)]))
         }
         val iterator = traffic.iterator()
         while (iterator.hasNext()) {
@@ -173,24 +283,14 @@ class RacingRenderer(
         }
     }
 
-    private fun drawCar(x: Float, y: Float, z: Float, parts: List<Geometry>) =
-        parts.forEach { draw(it,x,y,z) }
-
-    private fun draw(geo: Geometry, x: Float, y: Float, z: Float, scroll: Float = 0f) {
-        Matrix.setIdentityM(model,0)
-        Matrix.translateM(model,0,x,y,z)
-        Matrix.multiplyMM(mvp,0,vp,0,model,0)
-        geo.draw(program,mvp,scroll)
-    }
-
     fun startRace() {
         running = true
         crashed = false
         speed = 0f
         score = 0f
         playerX = 0f
-        roadOffset = 0f
         spawnTimer = 0f
+        fuel = 1f
         traffic.clear()
     }
 
