@@ -458,7 +458,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         choice("Difficulty", "difficulty", listOf("EASY", "NORMAL", "HARD"), 1)
-        choice("Graphics", "quality", listOf("LOW", "MEDIUM", "HIGH"), 2)
+        choice("Graphics", "quality", listOf("LOW", "MEDIUM", "HIGH", "ULTRA"), 2)
         choice("FPS limit", "fps", listOf("30", "60", "90", "120"), 3)
         toggle("Camera shake", "shake", true)
         toggle("Vibration", "vibration", true)
@@ -510,7 +510,8 @@ class MainActivity : Activity(), SensorEventListener {
         for (v in listOf(wheel, gearBox, brakeButton)) v.visibility = if (real) View.VISIBLE else View.GONE
         drive()
         gameView.setSpawnInterval(floatArrayOf(2.1f, 1.65f, 1.3f)[prefs.getInt("difficulty", 1)])
-        gameView.quality = floatArrayOf(.55f, .75f, 1f)[prefs.getInt("quality", 2)]
+        gameView.quality = floatArrayOf(.5f, .75f, 1f, 1f)[prefs.getInt("quality", 2)]
+        gameView.setDetail(prefs.getInt("quality", 2))
         val fps = intArrayOf(30, 60, 90, 120)[prefs.getInt("fps", 3)]
         gameView.fpsLimit = fps
         window.attributes = window.attributes.apply { preferredRefreshRate = maxOf(60, fps).toFloat() }
