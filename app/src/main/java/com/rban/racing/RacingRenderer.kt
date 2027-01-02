@@ -86,6 +86,9 @@ class RacingRenderer(
     @Volatile var engine = 0
     @Volatile var nitroLevel = 0
     @Volatile var handling = 0
+    // real controls (1f / false = normal)
+    @Volatile var gearFactor = 1f
+    @Volatile var braking = false
     private var aspect = 1.8f
     // effects: chingari, dhuan, speed lines
     private class Spark(var x: Float, var y: Float, var z: Float, val vx: Float, var vy: Float,
@@ -574,7 +577,7 @@ class RacingRenderer(
     private fun update(dt: Float) {
         val boost = nitro && fuel > 0f
         fuel = (fuel + dt * if (boost) -.25f/(1f + .15f*nitroLevel) else if (nitro) 0f else .07f).coerceIn(0f,1f)
-        speed += ((if (boost) 55f else 34f)*(1f + .04f*engine)-speed)*dt*1.3f
+        speed += ((if (braking) 12f else if (boost) 55f else 34f*gearFactor)*(1f + .04f*engine)-speed)*dt*1.3f
         magnet = max(0f, magnet-dt)
         playerX = (playerX+steer*dt*7f*(1f + .08f*handling)).coerceIn(-3f,3f)
         roadOffset += speed*dt
