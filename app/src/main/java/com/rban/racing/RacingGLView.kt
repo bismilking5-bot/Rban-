@@ -30,6 +30,7 @@ class RacingGLView(context: Context) : GLSurfaceView(context), Choreographer.Fra
             gameRenderer.braking = braking
         }
     }
+    fun setDetail(level: Int) { queueEvent { gameRenderer.detail = level } }
     private var nextFrame = 0L
 
     init {
