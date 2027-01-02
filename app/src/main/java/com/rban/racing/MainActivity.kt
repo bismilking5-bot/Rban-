@@ -51,7 +51,10 @@ class MainActivity : Activity(), SensorEventListener {
     private var buttonSteer = 0f
     private val powerText by lazy { label("", 14f, 0xFF66CCFF.toInt()) }
     private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
-    private val prices = intArrayOf(0, 200, 500)
+    private val prices = intArrayOf(0, 200, 500, 1000)
+    private val names = listOf("RED FURY", "BLUE BOLT", "GOLD RUSH", "YELLOW STORM")
+    private val previews = listOf("red", "blue", "gold", "storm")
+    private val bitmaps = HashMap<String, android.graphics.Bitmap>()
     private var frames = 0
     private var fpsStart = 0L
 
@@ -186,10 +189,12 @@ class MainActivity : Activity(), SensorEventListener {
         distanceText.text = "%.1f KM".format(metres / 1000f)
         distanceBar.progress = metres % 1000
         // UI camera shake: nitro chalte waqt
-        val boosting = prefs.getBoolean("shake", true) && speed > 38f
+        val boosting = prefs.getBoolean("shake", true) && speed > 38f + 1.4f * level(prefs.getInt("car", 0), "engine")
         if (boosting) shake(3) else resetShake()
         if (crashed) {
             if (lastScore > prefs.getInt("best", 0)) prefs.edit().putInt("best", lastScore).apply()
+            val metres = gameView.distance.toInt()
+            if (metres > prefs.getInt("bestM", 0)) prefs.edit().putInt("bestM", metres).apply()
             vibrate()
             show(Screen.OVER)
             if (prefs.getBoolean("shake", true)) crashShake(10)
@@ -253,7 +258,7 @@ class MainActivity : Activity(), SensorEventListener {
             gameView.setSteer(0f)
             gameView.setNitro(false)
         }
-        gameView.setCar(prefs.getInt("car", 0))
+        applyCar()
         val view = when (next) {
             Screen.MENU -> menu()
             Screen.SETTINGS -> settings()
@@ -278,21 +283,57 @@ class MainActivity : Activity(), SensorEventListener {
     private fun shade(left: Int, right: Int) =
         GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(left, right))
 
-    private fun menu() = FrameLayout(this).apply {
-        background = shade(0xF20B0B0D.toInt(), 0x336E0300)
-        addView(coinChip(label("${prefs.getInt("coins", 0)}", 24f, 0xFFFFD84A.toInt()), null),
-            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(40), dp(10), 0, 0) })
-        addView(column().apply {
-            add(label("RBAN", 46f, RED).apply { setShadowLayer(24f, 0f, 0f, RED) }, gap = 0)
-            add(label("RACING", 30f), gap = 0)
-            add(label("BY BISMIL", 12f, Color.LTGRAY), gap = 0)
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(48) })
-        addView(column().apply {
-            add(button("PLAY", true) { startRace() }, dp(220), dp(56))
-            add(button("GARAGE") { show(Screen.GARAGE) }, dp(220), dp(50))
-            add(button("SETTINGS") { settingsFrom = Screen.MENU; show(Screen.SETTINGS) }, dp(220), dp(50))
-            add(button("EXIT") { finish() }, dp(220), dp(50))
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(48) })
+    private fun pic(name: String, crop: Boolean = true) = android.widget.ImageView(this).apply {
+        setImageBitmap(bitmaps.getOrPut(name) {
+            assets.open("textures/$name.png").use { android.graphics.BitmapFactory.decodeStream(it) }
+        })
+        scaleType = if (crop) android.widget.ImageView.ScaleType.CENTER_CROP
+            else android.widget.ImageView.ScaleType.FIT_CENTER
+    }
+
+    private fun FrameLayout.at(v: View, g: Int, w: Int = -2, h: Int = -2, x: Int = 14, y: Int = 8) =
+        addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(x), dp(y), dp(x), dp(y)) })
+
+    // showroom: garage background + selected car
+    private fun showroom(car: Int) = FrameLayout(this).apply {
+        setBackgroundColor(BLACK)
+        addView(pic("garage_bg"), FrameLayout.LayoutParams(-1, -1))
+        addView(pic("preview_${previews[car]}", false), FrameLayout.LayoutParams(-1, -1).apply {
+            setMargins(dp(130), dp(70), dp(130), dp(80))
+        })
+    }
+
+    private fun coinPill() = coinChip(label("${prefs.getInt("coins", 0)}", 22f, 0xFFFFD84A.toInt()), null).apply {
+        background = box(0xEE1A1A1E.toInt(), 0xEE0B0B0D.toInt(), RED, 24)
+    }
+
+    private fun card(image: String, title: String, click: () -> Unit) = FrameLayout(this).apply {
+        background = box(GREY, BLACK, RED, 10)
+        setPadding(dp(2), dp(2), dp(2), dp(2))
+        addView(pic(image, !image.startsWith("preview")), FrameLayout.LayoutParams(-1, -1))
+        at(label(title, 15f).apply { setBackgroundColor(0xDDB00500.toInt()) }, Gravity.BOTTOM, -1, -2, 0, 0)
+        setOnClickListener { click() }
+    }
+
+    private fun menu(): View {
+        val car = prefs.getInt("car", 0)
+        return showroom(car).apply {
+            at(row().apply {
+                add(button("⚙") { settingsFrom = Screen.MENU; show(Screen.SETTINGS) }, dp(52), dp(44))
+                add(label("RBAN RACING", 22f).apply { setShadowLayer(12f, 0f, 0f, RED) })
+            }, Gravity.TOP or Gravity.START)
+            at(row().apply {
+                add(label("BEST %.2f KM".format(prefs.getInt("bestM", 0) / 1000f), 14f))
+                add(coinPill())
+                add(button("✕") { finish() }, dp(44), dp(44))
+            }, Gravity.TOP or Gravity.END)
+            val owned = names.indices.count { it == 0 || prefs.getBoolean("owned$it", false) }
+            at(row().apply {
+                add(card("card_garage", "GARAGE  $owned/${names.size}") { show(Screen.GARAGE) }, dp(180), dp(92), 6)
+                add(card("preview_${previews[car]}", "UPGRADE") { screen = Screen.GARAGE; present(upgrade(car)) }, dp(160), dp(92), 6)
+                add(card("card_drive", "DRIVE NOW  ›››") { startRace() }, dp(210), dp(92), 6)
+            }, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        }
     }
 
     private fun panel(title: String, body: android.widget.LinearLayout.() -> Unit) = FrameLayout(this).apply {
@@ -406,45 +447,55 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     // ---------- Garage ----------
-    private fun garage(index: Int): View = FrameLayout(this).apply {
-        val names = listOf("RED FURY", "BLUE BOLT", "GOLD RUSH")
-        val colors = intArrayOf(RED, 0xFF0A55E0.toInt(), 0xFFF2B200.toInt())
-        val unlocked = index == 0 || prefs.getBoolean("owned$index", false)
-        val total = prefs.getInt("coins", 0)
-        gameView.setCar(index)
-        fun at(v: View, g: Int, w: Int = -2, h: Int = -2) =
-            addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(20), dp(10), dp(20), dp(10)) })
-        fun go(i: Int) = present(garage((i + names.size) % names.size))
+    private fun level(car: Int, part: String) = prefs.getInt("$part$car", 0)
 
-        at(column().apply {
-            add(label("GARAGE  •  COINS $total", 22f, RED))
-            add(row().apply {
-                names.forEachIndexed { i, n ->
-                    val card = button(if (i == 0 || prefs.getBoolean("owned$i", false)) n else "$n\n${prices[i]} COINS") { go(i) }
-                    card.textSize = 13f
-                    card.background = box(GREY, BLACK, if (i == index) colors[i] else Color.DKGRAY)
-                    add(card, dp(130), dp(54))
-                }
-            })
-        }, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        at(button("‹ PREV") { go(index - 1) }, Gravity.CENTER_VERTICAL or Gravity.START, dp(100), dp(56))
-        at(button("NEXT ›") { go(index + 1) }, Gravity.CENTER_VERTICAL or Gravity.END, dp(100), dp(56))
-        at(button("BACK") { show(Screen.MENU) }, Gravity.BOTTOM or Gravity.START, dp(120), dp(48))
-        at(label(names[index], 22f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+    private fun applyCar() {
+        val car = prefs.getInt("car", 0)
+        gameView.setCar(if (car == 3) 6 else car, level(car, "engine"), level(car, "nitro"), level(car, "handling"))
+    }
+
+    private fun garage(index: Int): View = showroom(index).apply {
+        val unlocked = index == 0 || prefs.getBoolean("owned$index", false)
         val selected = prefs.getInt("car", 0) == index
-        val action = button(when {
-            selected -> "SELECTED ✓"
-            unlocked -> "SELECT"
-            else -> "BUY ${prices[index]}"
-        }, true) {
-            if (unlocked) prefs.edit().putInt("car", index).apply()
-            else prefs.edit().putInt("coins", total - prices[index]).putBoolean("owned$index", true)
-                .putInt("car", index).apply()
+        val total = prefs.getInt("coins", 0)
+        fun go(i: Int) = present(garage((i + names.size) % names.size))
+        at(label("GARAGE", 26f, RED), Gravity.TOP or Gravity.START)
+        at(coinPill(), Gravity.TOP or Gravity.END)
+        at(label(names[index] + if (unlocked) "" else "  🔒", 22f), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        at(button("‹") { go(index - 1) }, Gravity.CENTER_VERTICAL or Gravity.START, dp(60), dp(60))
+        at(button("›") { go(index + 1) }, Gravity.CENTER_VERTICAL or Gravity.END, dp(60), dp(60))
+        at(button("BACK") { show(Screen.MENU) }, Gravity.BOTTOM or Gravity.START, dp(120), dp(48))
+        if (unlocked) at(button("UPGRADE") { present(upgrade(index)) }, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, dp(160), dp(48))
+        val action = button(if (selected) "SELECTED ✓" else if (unlocked) "SELECT" else "BUY ${prices[index]}", true) {
+            val edit = prefs.edit().putInt("car", index)
+            if (!unlocked) edit.putInt("coins", total - prices[index]).putBoolean("owned$index", true)
+            edit.apply()
             go(index)
         }
         action.isEnabled = !selected && (unlocked || total >= prices[index])
         action.alpha = if (unlocked || total >= prices[index]) 1f else .5f
-        at(action, Gravity.BOTTOM or Gravity.END, dp(140), dp(48))
+        at(action, Gravity.BOTTOM or Gravity.END, dp(150), dp(48))
+    }
+
+    private fun upgrade(car: Int): View = panel("UPGRADE • ${names[car]}") {
+        val total = prefs.getInt("coins", 0)
+        add(label("COINS $total", 18f, 0xFFFFD84A.toInt()))
+        for ((title, key) in listOf("Engine" to "engine", "Nitro" to "nitro", "Handling" to "handling")) {
+            val now = level(car, key)
+            val cost = 100 * (now + 1)
+            add(row().apply {
+                add(label(title).apply { gravity = Gravity.START }, dp(100))
+                add(label("■".repeat(now) + "□".repeat(5 - now), 18f, RED), dp(130))
+                val buy = button(if (now >= 5) "MAX" else "$cost COINS", true) {
+                    prefs.edit().putInt("coins", total - cost).putInt("$key$car", now + 1).apply()
+                    present(upgrade(car))
+                }
+                buy.isEnabled = now < 5 && total >= cost
+                buy.alpha = if (buy.isEnabled) 1f else .5f
+                add(buy, dp(130), dp(44))
+            })
+        }
+        add(button("BACK") { present(garage(car)) }, dp(180), dp(44))
     }
 
     // ---------- Lifecycle ----------
