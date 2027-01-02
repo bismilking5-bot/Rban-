@@ -94,6 +94,7 @@ class RacingRenderer(
     private val glows = mutableListOf<Geometry>()
     private lateinit var smoke: Geometry
     private lateinit var streak: Geometry
+    private lateinit var neon: Geometry
     private lateinit var shadow: Geometry
     private lateinit var hills: Geometry
     private lateinit var haze: Geometry
@@ -298,6 +299,25 @@ class RacingRenderer(
                 part("storm_rear", .14f,.14f,.82f,.48f, y), part("storm_front", .18f,.15f,.82f,.45f, y),
                 sCab, sCab, part("storm_top", .18f,.25f,.80f,.80f, y), dark), tx=.78f, tz=.5f)
         ) + wheels)
+
+        // truck: alag cabin + container (cars index 4, pahiye wahi)
+        val cabSide = part("truck_side", 0f, .03f, .24f, .96f, 0xFF8E0B05)
+        val boxSide = part("truck_side", .26f, .03f, .98f, .68f, 0xFF8E0B05)
+        val cabRed = solid(0xFFB8140C)
+        val truckWheels = cars[4].drop(1)
+        cars[4] = listOf(
+            Geometry.box(0f,1.25f,-1.75f,1.75f,1.7f,1.1f, intArrayOf(
+                cabRed, load("truck_front"), cabSide, cabSide, cabRed, dark), tx=.94f, tz=.88f),
+            Geometry.box(0f,1.7f,.65f,1.9f,1.85f,3.3f, intArrayOf(
+                load("truck_rear"), cabRed, boxSide, boxSide, load("truck_top"), dark)),
+            Geometry.box(0f,.6f,0f,1.3f,.35f,4.4f, IntArray(6){dark})
+        ) + truckWheels
+
+        neon = Geometry.quad(-1.5f,.05f,2.2f, 1.5f,-2.2f, paintTexture { c,p ->
+            p.shader = RadialGradient(128f,128f,128f, intArrayOf(-1, 0xFFFF1030.toInt(), 0x00FF1030),
+                floatArrayOf(0f,.55f,1f), Shader.TileMode.CLAMP)
+            c.drawRect(0f,0f,256f,256f,p)
+        }, 1f, 1f)
 
         fun icon(bg: Long, text: String) = panel(1.2f, 0f, 1.2f, paintTexture { c,p ->
             p.isAntiAlias = true
@@ -507,8 +527,6 @@ class RacingRenderer(
             val z = -95f+(it.z+roadOffset).mod(108f)
             if (zoneAt(z) == 2) draw(it.geo, it.x, -.12f, z, 1f, it.size)
         }
-        // car ke neeche neon glow
-        soft(true) { draw(glows[3], playerX, .15f, 2.7f, 2.6f, .7f) }
         soft {
             traffic.forEach { draw(shadow, it.x, .03f, it.z, if (it.extraZ > 0f) 1.4f else 1f) }
             draw(shadow, playerX, .03f, 1.4f)
@@ -531,6 +549,7 @@ class RacingRenderer(
         if (shield) draw(shieldGeo, playerX, 1.7f, 1.4f, .6f, .6f)
         GLES20.glUniform3f(uniform("uLight"), 1f, 1f, 1f)
         soft(true) {
+            draw(neon, playerX, 0f, 1.4f)
             if (running && nitro && fuel > 0f) for (x in listOf(-.4f,.4f)) {
                 val f = .6f + Random.nextFloat()*.35f
                 draw(glows[0], playerX+x, .5f, 3.05f, f, f)
