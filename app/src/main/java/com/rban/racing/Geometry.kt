@@ -10,7 +10,8 @@ private fun buf(a: FloatArray): FloatBuffer =
         .asFloatBuffer().apply { put(a); position(0) }
 
 class Geometry(vertices: FloatArray, uvs: FloatArray, private val tex: IntArray,
-               private val shade: FloatArray) {
+               private val shade: FloatArray,
+               private val per: Int = 6) {
     private val vb = buf(vertices)
     private val tb = buf(uvs)
 
@@ -27,7 +28,7 @@ class Geometry(vertices: FloatArray, uvs: FloatArray, private val tex: IntArray,
         for (i in tex.indices) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[i])
             GLES20.glUniform1f(light, shade[i])
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, i * 6, 6)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, i * per, per)
         }
     }
 
