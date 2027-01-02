@@ -12,6 +12,8 @@ class RacingGLView(context: Context) : GLSurfaceView(context), Choreographer.Fra
     var quality = 1f
         set(value) { field = value; applyQuality() }
     val nitroFuel get() = gameRenderer.nitroFuel
+    val coins get() = gameRenderer.coins
+    val distance get() = gameRenderer.distance
     private var nextFrame = 0L
 
     init {
