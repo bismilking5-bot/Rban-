@@ -42,7 +42,8 @@ class MainActivity : Activity(), SensorEventListener {
     private val fpsText by lazy { label("", 13f, Color.GREEN) }
     private lateinit var nitroBar: ProgressBar
     private lateinit var distanceBar: ProgressBar
-    private val coinText by lazy { label("COINS 0", 16f, 0xFFFFD84A.toInt()) }
+    private val coinText by lazy { label("0", 30f, 0xFFFFD84A.toInt()) }
+    private val totalText by lazy { label("", 11f, Color.LTGRAY) }
     private val distanceText by lazy { label("0.0 KM", 12f) }
 
     private var lastScore = 0
@@ -73,9 +74,10 @@ class MainActivity : Activity(), SensorEventListener {
             addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(x), dp(y), dp(x), dp(y)) })
 
         at(column().apply {
+            gravity = Gravity.START
+            add(coinChip(coinText, totalText), gap = 2)
             background = box(0xCC1A1A1E.toInt(), 0xCC0B0B0D.toInt())
             add(scoreText)
-            add(coinText)
             add(powerText)
             add(fpsText)
         }, -2, -2, Gravity.TOP or Gravity.START)
@@ -145,6 +147,14 @@ class MainActivity : Activity(), SensorEventListener {
         banked = now
     }
 
+    private fun coinChip(value: android.widget.TextView, total: android.widget.TextView?) = row().apply {
+        add(android.widget.ImageView(context).apply {
+            setImageBitmap(assets.open("textures/coin.png").use { android.graphics.BitmapFactory.decodeStream(it) })
+        }, dp(34), dp(34), 2)
+        add(value, gap = 0)
+        if (total != null) add(total, gap = 0)
+    }
+
     private fun bindHold(view: View, down: () -> Unit, up: () -> Unit) {
         view.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -168,7 +178,8 @@ class MainActivity : Activity(), SensorEventListener {
         lastScore = score.toInt()
         scoreText.text = "SCORE $lastScore"
         nitroBar.progress = (gameView.nitroFuel * 1000).toInt()
-        coinText.text = "COINS ${gameView.coins}"
+        coinText.text = "${gameView.coins}"
+        totalText.text = "TOTAL ${prefs.getInt("coins", 0) + gameView.coins - banked}"
         powerText.text = listOfNotNull(if (gameView.shield) "SHIELD" else null,
             if (gameView.magnet > 0f) "MAGNET ${gameView.magnet.toInt() + 1}s" else null).joinToString("  ")
         val metres = gameView.distance.toInt()
@@ -269,6 +280,8 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun menu() = FrameLayout(this).apply {
         background = shade(0xF20B0B0D.toInt(), 0x336E0300)
+        addView(coinChip(label("${prefs.getInt("coins", 0)}", 24f, 0xFFFFD84A.toInt()), null),
+            FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { setMargins(dp(40), dp(10), 0, 0) })
         addView(column().apply {
             add(label("RBAN", 46f, RED).apply { setShadowLayer(24f, 0f, 0f, RED) }, gap = 0)
             add(label("RACING", 30f), gap = 0)
