@@ -105,6 +105,32 @@ class RacingRenderer(
         return upload(Bitmap.createScaledBitmap(cut, w, h, true))
     }
 
+    // ubad-khabad asli pahad (dabba/pyramid nahi)
+    private fun mountain(tex: Int): Geometry {
+        val rings = 7; val sides = 16
+        val rnd = Random(12)
+        val points = Array(rings+1) { k -> Array(sides) { i ->
+            val t = k/rings.toFloat()
+            val angle = i*6.2832f/sides
+            val radius = if (k == rings) 0f else .5f*(1f-t)*(.75f+rnd.nextFloat()*.5f)
+            val height = if (k == 0) 0f else t*(.8f+rnd.nextFloat()*.3f)
+            floatArrayOf(cos(angle)*radius, height, sin(angle)*radius)
+        } }
+        val top = floatArrayOf(0f,1f,0f)
+        val v = mutableListOf<Float>(); val uv = mutableListOf<Float>(); val shade = mutableListOf<Float>()
+        for (k in 0 until rings) for (i in 0 until sides) {
+            val a = points[k][i]; val b = points[k][(i+1) % sides]
+            val c = if (k == rings-1) top else points[k+1][(i+1) % sides]
+            val d = if (k == rings-1) top else points[k+1][i]
+            for (q in listOf(a,b,c,a,c,d)) q.forEach { v.add(it) }
+            val u0 = i*3f/sides; val u1 = (i+1)*3f/sides
+            val v0 = k*2f/rings; val v1 = (k+1)*2f/rings
+            uv.addAll(listOf(u0,v0, u1,v0, u1,v1, u0,v0, u1,v1, u0,v1))
+            shade.add(.75f + .3f*cos(i*6.2832f/sides - 2.2f) + rnd.nextFloat()*.12f)
+        }
+        return Geometry(v.toFloatArray(), uv.toFloatArray(), IntArray(shade.size){tex}, shade.toFloatArray())
+    }
+
     private fun loadPbr(): Pbr {
         fun tex(name: String) = photoTex(name, 512, 512)
         val roof = solid(0xFF2B2C31)
@@ -112,7 +138,7 @@ class RacingRenderer(
         return Pbr(
             Geometry.quad(-5f,0f,0f, 5f,-5f, tex("real_road"), 2f, 1f),
             Geometry.quad(-90f,-1.6f,0f, 90f,-5f, tex("real_water"), 18f, 1f),
-            Geometry.box(0f,.5f,0f,1f,1f,1f, IntArray(6){rock}, tx=.08f, tz=.08f),
+            mountain(rock),
             listOf("facade_glass","facade_brick","facade_concrete").map {
                 val f = tex(it)
                 Geometry.box(0f,.5f,0f,4f,1f,4f, intArrayOf(f,f,f,f,roof,roof))
@@ -140,6 +166,9 @@ class RacingRenderer(
     private val tint = floatArrayOf(.5f,.7f,.9f)
     @Volatile var braking = false
     private var aspect = 1.8f
+    private var lean = 0f   // body roll
+    private var dive = 0f   // brake par aage dabna
+    private lateinit var tyreMark: Geometry
     // effects: chingari, dhuan, speed lines
     private class Spark(var x: Float, var y: Float, var z: Float, val vx: Float, var vy: Float,
                         val vz: Float, var life: Float, val size: Float, val kind: Int)
@@ -226,7 +255,7 @@ class RacingRenderer(
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
             "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 w=uMVP*aPosition; vP=w.xz; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
-            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; uniform float uBeam; uniform float uCar; uniform float uCut; uniform float uAlpha; uniform float uGloss; uniform float uUltra; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 c=texture2D(uTex,vUv,uUltra*clamp((vD-28.0)/18.0,0.0,2.5)); if(c.a<uCut) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; float a=-vP.y; float b=step(0.0,a)*clamp(1.0-a/24.0,0.0,1.0)*clamp(1.5-1.5*abs(vP.x-uCar)/(1.0+a*0.12),0.0,1.0)*uBeam; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f)+(c.rgb+0.15)*vec3(1.0,0.95,0.7)*b,c.a); gl_FragColor.rgb=mix(vec3(dot(gl_FragColor.rgb,vec3(0.3,0.59,0.11))),gl_FragColor.rgb,1.35)*1.04; vec3 o=gl_FragColor.rgb; o+=uGloss*0.3*pow(max(0.0,1.0-abs(fract(vUv.y*1.3+vUv.x*0.4)-0.5)*4.0),3.0); if(uUltra>0.5){ o=mix(o,(o*(2.51*o+0.03))/(o*(2.43*o+0.59)+0.14),0.6); o*=mix(vec3(0.9,0.97,1.12),vec3(1.1,1.0,0.9),smoothstep(0.2,0.8,dot(o,vec3(0.3,0.59,0.11)))); } gl_FragColor=vec4(o,gl_FragColor.a*uAlpha); }"
+            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; uniform float uBeam; uniform float uCar; uniform float uCut; uniform float uAlpha; uniform float uGloss; uniform float uUltra; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 c=texture2D(uTex,vUv,uUltra*clamp((vD-28.0)/18.0,0.0,2.5)); if(c.a<uCut) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; float a=-vP.y; float b=step(0.0,a)*clamp(1.0-a/24.0,0.0,1.0)*clamp(1.5-1.5*abs(vP.x-uCar)/(1.0+a*0.12),0.0,1.0)*uBeam; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f)+(c.rgb+0.15)*vec3(1.0,0.95,0.7)*b,c.a); gl_FragColor.rgb=mix(vec3(dot(gl_FragColor.rgb,vec3(0.3,0.59,0.11))),gl_FragColor.rgb,1.35)*1.04; vec3 o=gl_FragColor.rgb; o+=uGloss*0.3*pow(max(0.0,1.0-abs(fract(vUv.y*1.3+vUv.x*0.4)-0.5)*4.0),3.0); o=mix(o,uSky*1.25+0.08,uGloss*0.4*(1.0-smoothstep(0.05,0.65,vUv.y))); if(uUltra>0.5){ o=mix(o,(o*(2.51*o+0.03))/(o*(2.43*o+0.59)+0.14),0.6); o*=mix(vec3(0.9,0.97,1.12),vec3(1.1,1.0,0.9),smoothstep(0.2,0.8,dot(o,vec3(0.3,0.59,0.11)))); } gl_FragColor=vec4(o,gl_FragColor.a*uAlpha); }"
         )
         GLES20.glUseProgram(program)
 
@@ -464,6 +493,11 @@ class RacingRenderer(
             c.drawRect(0f,0f,256f,256f,p)
         }, 1f, 1f)
 
+        tyreMark = Geometry.quad(-.14f,.015f,4f, .14f,-4f, paintTexture { c,p ->
+            p.shader = LinearGradient(0f,0f,0f,256f, intArrayOf(0, 0x90000000.toInt(), 0), null, Shader.TileMode.CLAMP)
+            c.drawRect(0f,0f,256f,256f,p)
+        }, 1f, 1f)
+
         fun icon(bg: Long, text: String) = panel(1.2f, 0f, 1.2f, paintTexture { c,p ->
             p.isAntiAlias = true
             p.color = -1; c.drawCircle(128f,128f,124f,p)
@@ -558,9 +592,12 @@ class RacingRenderer(
     private fun set(name: String, v: Float) = GLES20.glUniform1f(uniform(name), v)
     private fun mix(a: Float, b: Float, t: Float) = a+(b-a)*t
 
-    private fun draw(geo: Geometry, x: Float, y: Float, z: Float, sx: Float = 1f, sy: Float = 1f) {
+    private fun draw(geo: Geometry, x: Float, y: Float, z: Float, sx: Float = 1f, sy: Float = 1f, yaw: Float = 0f, roll: Float = 0f, pitch: Float = 0f) {
         Matrix.setIdentityM(model,0)
         Matrix.translateM(model,0,x,y,z)
+        if (yaw != 0f) Matrix.rotateM(model,0,yaw,0f,1f,0f)
+        if (roll != 0f) Matrix.rotateM(model,0,roll,0f,0f,1f)
+        if (pitch != 0f) Matrix.rotateM(model,0,pitch,1f,0f,0f)
         Matrix.scaleM(model,0,sx,sy,sx)
         geo.draw(program,model,0f)
     }
@@ -614,7 +651,11 @@ class RacingRenderer(
         GLES20.glClearColor(sky[0],sky[1],sky[2],1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
-        Matrix.setLookAtM(view,0, playerX*.18f,5.1f,9.5f, playerX*.10f,.5f,-13f, 0f,1f,0f)
+        if (detail == 4) {
+            // neeche wala chase camera, speed par halka hilta hai
+            val bump = if (running && !paused) sin(clock*37f)*.01f*(speed/34f)*(speed/34f)*(speed/34f) else 0f
+            Matrix.setLookAtM(view,0, playerX*.65f,3.3f+bump,7.8f, playerX*.45f,.9f,-13f, 0f,1f,0f)
+        } else Matrix.setLookAtM(view,0, playerX*.18f,5.1f,9.5f, playerX*.10f,.5f,-13f, 0f,1f,0f)
         // tez speed par camera thoda khulta hai
         Matrix.perspectiveM(projection,0, 62f + (speed-34f).coerceIn(0f,21f)*.45f, aspect, .1f, 200f)
         Matrix.multiplyMM(vp,0,projection,0,view,0)
@@ -697,7 +738,12 @@ class RacingRenderer(
             } else if (p != null) {
                 val plant = p.plants[zn]
                 if (plant != null && (zn == 0 || it.z.toInt() % (if (zn == 3) 4 else 2) == 0))
-                    draw(plant, it.x, -.15f, z, it.size, it.size)
+                {
+                    val j = ((it.z*13f).toInt() + (it.x*7f).toInt()).mod(10)/10f
+                    val side = if (it.x > 0f) 1f else -1f
+                    draw(plant, it.x + side*j*2.5f, -.15f, z, it.size*(.8f+j*.5f), it.size*(.75f+j*.6f))
+                    if (zn != 3) draw(plant, it.x + side*(5f+j*4f), -.15f, z-1.5f, it.size*1.2f, it.size*(1.1f+j*.3f))
+                }
             } else when (zn) {
                 0 -> draw(it.geo, it.x, -.1f, z, it.size, it.size)
                 3 -> if (it.z.toInt() % 4 == 0) draw(cactus, it.x, -.1f, z, it.size, it.size)
@@ -710,7 +756,7 @@ class RacingRenderer(
                 val z = -100f + (i*10f + side*3f + roadOffset).mod(120f)
                 val zn = zoneAt(z)
                 if (zn == 0 || zn == 3 || zn == 4) {
-                    draw(p?.peak ?: peak, side*(27f + i*7 % 9), -.5f, z, 11f + i % 4 * 2f, 6f + i*5 % 7)
+                    draw(p?.peak ?: peak, side*(27f + i*7 % 9), -.5f, z, (11f + i % 4 * 2f)*(if (p != null) 1.8f else 1f), 6f + i*5 % 7)
                     draw(p?.peak ?: peak, side*(23f + i*3 % 5), -.5f, z+4f, 6f, 3f + i % 3)
                 }
             }
@@ -725,7 +771,7 @@ class RacingRenderer(
             }
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
             soft {
-                set("uCut",.5f); set("uAlpha",.25f)
+                set("uCut",.5f); set("uAlpha", if (p != null) .1f else .25f)
                 cars[playerCar].forEach { draw(it,playerX,0f,1.4f,1f,-1f) }
                 set("uAlpha",1f)
             }
@@ -757,6 +803,23 @@ class RacingRenderer(
                 }
             }
         }
+        if (realistic) soft {
+            for (i in 0 until 5) {
+                val z = -95f + (i*23f + roadOffset).mod(115f)
+                val x = listOf(-2.2f, 0f, 2.2f, 0f, -2.2f)[i]
+                draw(tyreMark, x-.55f, 0f, z); draw(tyreMark, x+.55f, 0f, z)
+            }
+            trees.forEach {
+                val z = -95f+(it.z+roadOffset).mod(108f)
+                val zn = zoneAt(z)
+                if (zn == 0 || zn == 4) draw(shadow, it.x-1.2f, -.09f, z, it.size*1.1f)
+            }
+        }
+        // dhoop ek taraf se, isliye parchhai tirchi
+        if (detail >= 2) soft {
+            traffic.forEach { draw(shadow, it.x-.7f, .025f, it.z+.4f, if (it.extraZ > 0f) 1.5f else 1.05f) }
+            draw(shadow, playerX-.7f, .025f, 1.8f, 1.05f)
+        }
         if (!low) for (pass in 0..(if (realistic) 1 else 0)) soft {
             traffic.forEach { draw(shadow, it.x, .03f, it.z, if (it.extraZ > 0f) 1.4f else 1f) }
             draw(shadow, playerX, .03f, 1.4f)
@@ -776,24 +839,33 @@ class RacingRenderer(
                 }
             }
         }
-        (if (low) lowCars[playerCar] else cars[playerCar]).forEach { draw(it,playerX,0f,1.4f) }
+        (if (low) lowCars[playerCar] else cars[playerCar]).forEach {
+            draw(it,playerX,0f,1.4f, yaw = if (detail == 4) -steer*5f else 0f, roll = lean, pitch = dive)
+        }
         if (realistic) soft(true) {
             set("uAlpha",.14f)
             // headlight beam aur tail light
             for (k in 1..5) draw(glows[1], playerX, .6f, -k*1.8f, 1f + k*.7f, .6f + k*.25f)
             set("uAlpha",.7f)
-            for (x in listOf(-.5f,.5f)) draw(glows[3], playerX+x, .75f, 2.9f, .6f, .6f)
+            for (x in listOf(-.5f,.5f)) draw(glows[3], playerX+x, .75f, 2.9f, if (p != null) .3f else .6f, if (p != null) .3f else .6f)
             set("uAlpha",1f)
         }
         set("uGloss",0f)
         if (shield) draw(shieldGeo, playerX, 1.7f, 1.4f, .6f, .6f)
         GLES20.glUniform3f(uniform("uLight"), 1f, 1f, 1f)
         if (!low) soft(true) {
+            traffic.forEach { car ->
+                val back = car.z + 1.45f + car.extraZ
+                for (x in listOf(-.55f,.55f)) draw(glows[3], car.x+x, .75f, back, .45f, .45f)
+                val id = System.identityHashCode(car)
+                if (id % 3 == 0 && clock % .8f < .4f)
+                    draw(glows[0], car.x + if (id % 2 == 0) .8f else -.8f, .75f, back, .6f, .6f)
+            }
             if (realistic) for (i in 0 until 7) {
                 val z = -95f + (i*16f + roadOffset).mod(112f)
                 if (zoneAt(z) == 2) for (side in listOf(-1f,1f)) draw(glows[1], side*5f, 4.2f, z, 1.4f, 1.4f)
             }
-            draw(neon, playerX, 0f, 1.4f)
+            if (p == null) draw(neon, playerX, 0f, 1.4f)
             if (running && nitro && fuel > 0f) for (x in listOf(-.4f,.4f)) {
                 val f = .6f + Random.nextFloat()*.35f
                 draw(glows[0], playerX+x, .5f, 3.05f, f, f)
@@ -807,6 +879,12 @@ class RacingRenderer(
         if (!low) soft { sparks.forEach { if (it.kind == 5 || it.kind == 6) draw(smoke, it.x, it.y, it.z, it.size*(2f-it.life), it.size*(2f-it.life)) } }
 
         set("uFog",0f); set("uCurve",0f); set("uHill",0f); set("uBeam",0f)
+        if (!paused) {
+            val ease = min(1f, dt*6f)
+            val drive = if (!running) 0f else if (braking) -3.5f else if (nitro && fuel > 0f) 1.8f else 0f
+            lean += ((if (running) steer*4.5f else 0f) - lean)*ease
+            dive += (drive - dive)*ease
+        }
         // tyre se paani ke chheente
         if (!paused && realistic && raining && running) for (x in listOf(-.75f,.75f)) {
             sparks.add(Spark(playerX+x, .25f, 2.5f, x*1.5f, 1f+Random.nextFloat()*2f, 6f, .35f, .35f, 6))
