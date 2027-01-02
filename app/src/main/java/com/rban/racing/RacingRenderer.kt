@@ -50,7 +50,34 @@ class RacingRenderer(
     private val stars = List(70) { Random.nextFloat()*200f-100f to Random.nextFloat()*45f+12f }
     private val rain = List(160) { Triple(Random.nextFloat()*30f-15f, Random.nextFloat()*12f, Random.nextFloat()*35f-28f) }
 
-    data class TrafficCar(var x: Float, var z: Float, val parts: List<Geometry>)
+    // zones: 0 = jungle, 1 = pul, 2 = buildings (har 30 second mein badalte hain)
+    private val zones = mutableListOf(-1e9f to 0)
+    private var zoneTimer = 0f
+    private val buildings = mutableListOf<Tree>()
+    private lateinit var water: Geometry
+    private lateinit var street: Geometry
+    private lateinit var rail: Geometry
+    private lateinit var post: Geometry
+    private lateinit var pillar: Geometry
+    private lateinit var beam: Geometry
+    private lateinit var deck: Geometry
+
+    // z par rakhi cheez kis zone mein hai
+    private fun zoneAt(z: Float): Int {
+        val d = roadOffset + 1.4f - z
+        return zones.last { it.first <= d }.second
+    }
+
+    data class TrafficCar(var x: Float, var z: Float, val parts: List<Geometry>,
+                          val extraZ: Float = 0f, val extraX: Float = 0f)
+    class Coin(val x: Float, var z: Float)
+    private val coinList = mutableListOf<Coin>()
+    private var coinTimer = 0f
+    private lateinit var coinGeo: Geometry
+    @Volatile var coins = 0
+        private set
+    @Volatile var distance = 0f
+        private set
     data class Tree(val x: Float, val z: Float, val size: Float, val geo: Geometry)
 
     private fun upload(bmp: Bitmap): Int {
@@ -125,6 +152,43 @@ class RacingRenderer(
         star = panel(.5f,0f,.5f, solid(0xFFFFFFFF))
         drop = panel(.025f,0f,.7f, solid(0xFFB8CCE8))
 
+        water = Geometry.quad(-90f,-1.6f,0f, 90f,-5f, paintTexture { c,p ->
+            c.drawColor(0xFF12618F.toInt()); p.color = 0xFF3C93BE.toInt()
+            val w = Random(9)
+            repeat(90) {
+                val x = w.nextFloat()*230f; val y = w.nextFloat()*250f
+                c.drawRect(x, y, x+26f, y+4f, p)
+            }
+        }, 18f, 1f)
+        street = Geometry.quad(-90f,-.12f,0f, 90f,-5f, solid(0xFF55565C), 1f, 1f)
+        fun block(x: Float, y: Float, z: Float, t: Int) = Geometry.box(0f,0f,0f,x,y,z, IntArray(6){t})
+        val steel = solid(0xFFB9BEC6)
+        val red = solid(0xFFC4161C)
+        rail = block(.18f,.18f,5f, steel)
+        post = block(.2f,1f,.2f, steel)
+        pillar = block(.6f,8f,.6f, red)
+        beam = block(11.6f,.6f,.5f, red)
+        deck = block(.6f,1.4f,5f, solid(0xFF6B6E75))
+
+        val roof = solid(0xFF26272C)
+        val blocks = listOf(0xFF6D7A8C, 0xFF9A6650, 0xFF3F4A66).map { wall ->
+            val face = paintTexture { c,p ->
+                c.drawColor(wall.toInt())
+                val w = Random(wall.toInt())
+                for (row in 0 until 9) for (col in 0 until 5) {
+                    p.color = if (w.nextInt(3) == 0) 0xFFFFE08A.toInt() else 0xFF1C2A3A.toInt()
+                    c.drawRect(col*50f+14f, row*28f+8f, col*50f+42f, row*28f+26f, p)
+                }
+            }
+            Geometry.box(0f,.5f,0f,4f,1f,4f, intArrayOf(face,face,face,face,roof,roof))
+        }
+        val b = Random(11)
+        buildings.clear()
+        for (i in 0 until 18) for (side in listOf(-1f,1f)) for (col in 0 until 2) {
+            buildings.add(Tree(side*(9f + col*6.5f + b.nextFloat()), i*6f + col*3f,
+                4f + b.nextFloat()*6f + col*3f, blocks[b.nextInt(3)]))
+        }
+
         val glass = load("glass")
         val wheel = load("wheel")
         val wheels = listOf(-.88f, .88f).flatMap { z ->
@@ -148,6 +212,26 @@ class RacingRenderer(
             ) + wheels)
         }
 
+        // bus, truck, police (cars index 3, 4, 5)
+        val dark = solid(0xFF151518)
+        fun vehicle(name: String, w: Float, h: Float, len: Float, rearZ: Float, frontZ: Float,
+                    wheelSize: Float, tx: Float = 1f, tz: Float = 1f): List<Geometry> {
+            val side = load("${name}_side")
+            val top = load("${name}_top")
+            val body = Geometry.box(0f, .3f+h/2, 0f, w, h, len,
+                intArrayOf(load("${name}_rear"), load("${name}_front"), side, side, top, dark), tx=tx, tz=tz)
+            return listOf(body) + listOf(frontZ, rearZ).flatMap { z ->
+                listOf(-w/2+.08f, w/2-.08f).map { x ->
+                    Geometry.box(x, wheelSize/2+.07f, z, .24f, wheelSize, wheelSize, IntArray(6){wheel},
+                        floatArrayOf(.15f,.15f,1f,1f,.15f,.15f))
+                }
+            }
+        }
+        cars.add(vehicle("bus", 1.9f, 2f, 4.6f, 1.01f, -1.38f, .7f))
+        cars.add(vehicle("truck", 1.9f, 2.2f, 4.6f, 1.15f, -1.6f, .7f))
+        cars.add(vehicle("police", 1.6f, 1.3f, 3f, .8f, -1f, .55f, .85f, .75f))
+        coinGeo = panel(1f, 0f, 1f, load("coin"))
+
         val shapes = listOf(true,false).map { panel(3.6f, 0f, 5f, treeTexture(it), true) }
         val r = Random(5)
         trees.clear()
@@ -159,6 +243,7 @@ class RacingRenderer(
                 shapes[r.nextInt(2)]))
         }
         traffic.clear()
+        coinList.clear()
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -221,8 +306,23 @@ class RacingRenderer(
         GLES20.glUniform3f(uniform("uLight"), light, light, light + (1f-day)*.12f)
         for (i in 0 until 23) {
             val z = -100f + (i*5f+roadOffset).mod(115f)
-            draw(ground,0f,0f,z)
+            val zone = zoneAt(z)
+            draw(when (zone) { 1 -> water; 2 -> street; else -> ground },0f,0f,z)
             draw(road,0f,0f,z)
+            if (zone == 1) for (x in listOf(-5.3f,5.3f)) {
+                draw(deck,x,-.72f,z-2.5f)
+                draw(rail,x,1f,z-2.5f)
+                draw(post,x,.5f,z)
+                draw(post,x,.5f,z-2.5f)
+            }
+        }
+        // pul ke bade khambe
+        for (i in 0 until 5) {
+            val z = -95f + (i*23f+roadOffset).mod(115f)
+            if (zoneAt(z) != 1) continue
+            draw(pillar,-5.6f,3f,z)
+            draw(pillar,5.6f,3f,z)
+            draw(beam,0f,6.8f,z)
         }
         for (i in 0 until 18) {
             val z = -95f + (i*6f+roadOffset).mod(108f)
@@ -230,9 +330,17 @@ class RacingRenderer(
             draw(lane,1.1f,0f,z)
         }
         trees.forEach {
-            draw(it.geo, it.x, -.1f, -95f+(it.z+roadOffset).mod(108f), it.size, it.size)
+            val z = -95f+(it.z+roadOffset).mod(108f)
+            if (zoneAt(z) == 0) draw(it.geo, it.x, -.1f, z, it.size, it.size)
+        }
+        buildings.forEach {
+            val z = -95f+(it.z+roadOffset).mod(108f)
+            if (zoneAt(z) == 2) draw(it.geo, it.x, -.12f, z, 1f, it.size)
         }
         traffic.forEach { car -> car.parts.forEach { draw(it,car.x,0f,car.z) } }
+        coinList.forEach {
+            draw(coinGeo, it.x, .35f, it.z, abs(cos(clock*4f)).coerceAtLeast(.15f), 1f)
+        }
         cars[0].forEach { draw(it,playerX,0f,1.4f) }
 
         set("uFog",0f); set("uCurve",0f); set("uHill",0f)
@@ -250,22 +358,48 @@ class RacingRenderer(
         speed += ((if (boost) 55f else 34f)-speed)*dt*1.3f
         playerX = (playerX+steer*dt*7f).coerceIn(-3f,3f)
         roadOffset += speed*dt
+        zoneTimer += dt
+        if (zoneTimer >= 30f) {
+            zoneTimer -= 30f
+            // naya zone door se dikhna shuru hota hai
+            zones.add(roadOffset+100f to (zones.last().second+1)%3)
+            if (zones.size > 3) zones.removeAt(0)
+        }
         score += speed*dt*.8f
         spawnTimer += dt
         if (spawnTimer > spawnInterval) {
             spawnTimer = 0f
             val x = listOf(-2.2f,0f,2.2f).random()
-            traffic.add(TrafficCar(x,-65f,cars[Random.nextInt(1,3)]))
+            val type = Random.nextInt(1,6)
+            val long = type == 3 || type == 4
+            traffic.add(TrafficCar(x,-65f,cars[type], if (long) .9f else 0f, if (long) .17f else 0f))
         }
         val iterator = traffic.iterator()
         while (iterator.hasNext()) {
             val car = iterator.next()
             car.z += speed*dt*.72f
-            if (car.z in -1.3f..4.1f && abs(car.x-playerX) < 1.65f) {
+            if (car.z in (-1.3f-car.extraZ)..(4.1f+car.extraZ) && abs(car.x-playerX) < 1.65f+car.extraX) {
                 crashed = true
                 running = false
             }
-            if (car.z > 7f) iterator.remove()
+            if (car.z > 7f + car.extraZ*2) iterator.remove()
+        }
+        distance += speed*dt
+        // 5 coins ki line
+        coinTimer += dt
+        if (coinTimer > 4f) {
+            coinTimer = 0f
+            val x = listOf(-2.2f,0f,2.2f).random()
+            repeat(5) { coinList.add(Coin(x, -65f - it*3f)) }
+        }
+        val c = coinList.iterator()
+        while (c.hasNext()) {
+            val coin = c.next()
+            coin.z += speed*dt
+            if (abs(coin.z-1.4f) < 1.6f && abs(coin.x-playerX) < 1.2f) {
+                coins++
+                c.remove()
+            } else if (coin.z > 7f) c.remove()
         }
     }
 
@@ -277,6 +411,13 @@ class RacingRenderer(
         playerX = 0f
         spawnTimer = 0f
         fuel = 1f
+        zoneTimer = 0f
+        coinTimer = 0f
+        coinList.clear()
+        coins = 0
+        distance = 0f
+        zones.clear()
+        zones.add(-1e9f to 0)
         traffic.clear()
     }
 
