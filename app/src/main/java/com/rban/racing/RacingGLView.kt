@@ -16,7 +16,14 @@ class RacingGLView(context: Context) : GLSurfaceView(context), Choreographer.Fra
     val distance get() = gameRenderer.distance
     val shield get() = gameRenderer.shield
     val magnet get() = gameRenderer.magnet
-    fun setCar(index: Int) { queueEvent { gameRenderer.playerCar = index } }
+    fun setCar(index: Int, engine: Int, nitro: Int, handling: Int) {
+        queueEvent {
+            gameRenderer.playerCar = index
+            gameRenderer.engine = engine
+            gameRenderer.nitroLevel = nitro
+            gameRenderer.handling = handling
+        }
+    }
     private var nextFrame = 0L
 
     init {
