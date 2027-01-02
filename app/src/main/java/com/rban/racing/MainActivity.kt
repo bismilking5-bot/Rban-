@@ -483,6 +483,7 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         add(label("* Audio abhi game mein nahi hai", 12f, Color.GRAY))
+        add(label("3D car: \"Generic Sport Car Low Poly\" by Han66st (CC BY 4.0),\ncolour aur format badla gaya", 11f, Color.GRAY))
         if (settingsFrom == Screen.MENU) add(row().apply {
             add(button("BACKUP") {
                 pickFile(android.content.Intent.ACTION_CREATE_DOCUMENT, 1)
