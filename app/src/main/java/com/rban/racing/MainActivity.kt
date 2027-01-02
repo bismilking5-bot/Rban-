@@ -36,6 +36,9 @@ class MainActivity : Activity() {
     private val scoreText by lazy { label("SCORE 0", 20f) }
     private val fpsText by lazy { label("", 13f, Color.GREEN) }
     private lateinit var nitroBar: ProgressBar
+    private lateinit var distanceBar: ProgressBar
+    private val coinText by lazy { label("COINS 0", 16f, 0xFFFFD84A.toInt()) }
+    private val distanceText by lazy { label("0.0 KM", 12f) }
 
     private var lastScore = 0
     private var frames = 0
@@ -62,6 +65,7 @@ class MainActivity : Activity() {
         at(column().apply {
             background = box(0xCC1A1A1E.toInt(), 0xCC0B0B0D.toInt())
             add(scoreText)
+            add(coinText)
             add(fpsText)
         }, -2, -2, Gravity.TOP or Gravity.START)
 
@@ -77,6 +81,12 @@ class MainActivity : Activity() {
             }
         }
         at(column().apply {
+            add(distanceText, gap = 0)
+            distanceBar = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                progressDrawable.setTint(0xFFFFD84A.toInt())
+            }
+            add(distanceBar, dp(220), dp(10), 0)
             add(label("NITRO", 12f))
             add(nitroBar, dp(180), dp(12), 0)
         }, -2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
@@ -126,11 +136,16 @@ class MainActivity : Activity() {
         lastScore = score.toInt()
         scoreText.text = "SCORE $lastScore"
         nitroBar.progress = (gameView.nitroFuel * 1000).toInt()
+        coinText.text = "COINS ${gameView.coins}"
+        val metres = gameView.distance.toInt()
+        distanceText.text = "%.1f KM".format(metres / 1000f)
+        distanceBar.progress = metres % 1000
         // UI camera shake: nitro chalte waqt
         val boosting = prefs.getBoolean("shake", true) && speed > 38f
         if (boosting) shake(3) else resetShake()
         if (crashed) {
             if (lastScore > prefs.getInt("best", 0)) prefs.edit().putInt("best", lastScore).apply()
+            prefs.edit().putInt("coins", prefs.getInt("coins", 0) + gameView.coins).apply()
             vibrate()
             show(Screen.OVER)
             if (prefs.getBoolean("shake", true)) crashShake(10)
@@ -254,6 +269,7 @@ class MainActivity : Activity() {
     private fun gameOver() = panel("GAME OVER") {
         add(label("SCORE  $lastScore", 24f))
         add(label("BEST  ${prefs.getInt("best", 0)}", 18f, Color.LTGRAY))
+        add(label("COINS +${gameView.coins}  •  TOTAL ${prefs.getInt("coins", 0)}", 16f, 0xFFFFD84A.toInt()))
         add(button("RESTART", true) { startRace() }, dp(220), dp(50))
         add(button("MAIN MENU") { toMenu() }, dp(220), dp(50))
     }
@@ -319,7 +335,8 @@ class MainActivity : Activity() {
         add(row().apply {
             add(button("RESET") {
                 val best = prefs.getInt("best", 0)
-                prefs.edit().clear().putInt("best", best).apply()
+                val total = prefs.getInt("coins", 0)
+                prefs.edit().clear().putInt("best", best).putInt("coins", total).apply()
                 applySettings()
                 show(Screen.SETTINGS)
             }, dp(150), dp(46))
