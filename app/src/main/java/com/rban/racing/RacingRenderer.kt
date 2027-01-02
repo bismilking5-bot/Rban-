@@ -82,6 +82,10 @@ class RacingRenderer(
     @Volatile var magnet = 0f
         private set
     @Volatile var playerCar = 0
+    // upgrade levels 0..5 (0 = original)
+    @Volatile var engine = 0
+    @Volatile var nitroLevel = 0
+    @Volatile var handling = 0
     private var aspect = 1.8f
     private lateinit var shadow: Geometry
     private lateinit var hills: Geometry
@@ -252,12 +256,12 @@ class RacingRenderer(
         }
         cars.add(vehicle("bus", 1.9f, 2f, 4.6f, 1.01f, -1.38f, .7f))
         cars.add(vehicle("truck", 1.9f, 2.2f, 4.6f, 1.15f, -1.6f, .7f))
-        fun part(name: String, u0: Float, v0: Float, u1: Float, v1: Float): Int {
+        fun part(name: String, u0: Float, v0: Float, u1: Float, v1: Float, bg: Long = 0xFF111114): Int {
             val src = context.assets.open("textures/$name.png").use { BitmapFactory.decodeStream(it) }
             val out = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
             val from = Rect((u0*src.width).toInt(), (v0*src.height).toInt(), (u1*src.width).toInt(), (v1*src.height).toInt())
             Canvas(out).apply {
-                drawColor(0xFF111114.toInt())
+                drawColor(bg.toInt())
                 drawBitmap(src, from, Rect(0,0,256,256), Paint(Paint.FILTER_BITMAP_FLAG))
             }
             src.recycle()
@@ -273,6 +277,19 @@ class RacingRenderer(
             Geometry.box(0f,1.12f,.15f,1.35f,.45f,1.6f, intArrayOf(
                 part("police_rear", .15f,.08f,.85f,.40f), part("police_front", .15f,.08f,.85f,.40f),
                 cab, cab, roofTop, dark), tx=.8f, tz=.55f)
+        ) + wheels)
+
+        // Yellow Storm (cars index 6)
+        val y = 0xFFC99400
+        val sSide = part("storm_side", 0f,.40f,.98f,.80f, y)
+        val sCab = part("storm_side", .15f,.08f,.78f,.42f, y)
+        cars.add(listOf(
+            Geometry.box(0f,.6f,0f,1.6f,.5f,2.9f, intArrayOf(
+                part("storm_rear", .06f,.48f,.90f,.94f, y), part("storm_front", .04f,.45f,.96f,.82f, y),
+                sSide, sSide, part("storm_top", .15f,.05f,.82f,.40f, y), dark), tx=.92f, tz=.96f),
+            Geometry.box(0f,1.06f,.2f,1.4f,.44f,1.7f, intArrayOf(
+                part("storm_rear", .14f,.14f,.82f,.48f, y), part("storm_front", .18f,.15f,.82f,.45f, y),
+                sCab, sCab, part("storm_top", .18f,.25f,.80f,.80f, y), dark), tx=.78f, tz=.5f)
         ) + wheels)
 
         fun icon(bg: Long, text: String) = panel(1.2f, 0f, 1.2f, paintTexture { c,p ->
@@ -490,10 +507,10 @@ class RacingRenderer(
 
     private fun update(dt: Float) {
         val boost = nitro && fuel > 0f
-        fuel = (fuel + dt * if (boost) -.25f else if (nitro) 0f else .07f).coerceIn(0f,1f)
-        speed += ((if (boost) 55f else 34f)-speed)*dt*1.3f
+        fuel = (fuel + dt * if (boost) -.25f/(1f + .15f*nitroLevel) else if (nitro) 0f else .07f).coerceIn(0f,1f)
+        speed += ((if (boost) 55f else 34f)*(1f + .04f*engine)-speed)*dt*1.3f
         magnet = max(0f, magnet-dt)
-        playerX = (playerX+steer*dt*7f).coerceIn(-3f,3f)
+        playerX = (playerX+steer*dt*7f*(1f + .08f*handling)).coerceIn(-3f,3f)
         roadOffset += speed*dt
         zoneTimer += dt
         if (zoneTimer >= 30f) {
