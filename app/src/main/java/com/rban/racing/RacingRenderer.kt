@@ -70,7 +70,29 @@ class RacingRenderer(
 
     data class TrafficCar(var x: Float, var z: Float, val parts: List<Geometry>,
                           val extraZ: Float = 0f, val extraX: Float = 0f)
-    class Coin(val x: Float, var z: Float)
+    class Coin(var x: Float, var z: Float)
+    // 0 shield, 1 magnet, 2 oil, 3 barricade
+    class Item(val kind: Int, val x: Float, var z: Float)
+    private val items = mutableListOf<Item>()
+    private var powerTimer = 0f
+    private var hazardTimer = 0f
+    private var powerCount = 0
+    private var hazardCount = 0
+    private var slip = 0f
+    @Volatile var shield = false
+        private set
+    @Volatile var magnet = 0f
+        private set
+    @Volatile var playerCar = 0
+    private lateinit var shieldGeo: Geometry
+    private lateinit var magnetGeo: Geometry
+    private lateinit var oil: Geometry
+    private lateinit var barrier: Geometry
+    private lateinit var leg: Geometry
+    private lateinit var sand: Geometry
+    private lateinit var snow: Geometry
+    private lateinit var cactus: Geometry
+    private lateinit var snowPine: Geometry
     private val coinList = mutableListOf<Coin>()
     private var coinTimer = 0f
     private lateinit var coinGeo: Geometry
@@ -136,8 +158,8 @@ class RacingRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
-            "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; void main(){ vec4 w=uMVP*aPosition; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
-            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; varying vec2 vUv; varying float vD; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<0.5) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f),1.0); }"
+            "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 w=uMVP*aPosition; vP=w.xz; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
+            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; uniform float uBeam; uniform float uCar; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<0.5) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; float a=-vP.y; float b=step(0.0,a)*clamp(1.0-a/24.0,0.0,1.0)*clamp(1.5-1.5*abs(vP.x-uCar)/(1.0+a*0.12),0.0,1.0)*uBeam; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f)+(c.rgb+0.15)*vec3(1.0,0.95,0.7)*b,1.0); }"
         )
         GLES20.glUseProgram(program)
 
@@ -229,7 +251,71 @@ class RacingRenderer(
         }
         cars.add(vehicle("bus", 1.9f, 2f, 4.6f, 1.01f, -1.38f, .7f))
         cars.add(vehicle("truck", 1.9f, 2.2f, 4.6f, 1.15f, -1.6f, .7f))
-        cars.add(vehicle("police", 1.6f, 1.3f, 3f, .8f, -1f, .55f, .85f, .75f))
+        fun part(name: String, u0: Float, v0: Float, u1: Float, v1: Float): Int {
+            val src = context.assets.open("textures/$name.png").use { BitmapFactory.decodeStream(it) }
+            val out = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+            val from = Rect((u0*src.width).toInt(), (v0*src.height).toInt(), (u1*src.width).toInt(), (v1*src.height).toInt())
+            Canvas(out).apply {
+                drawColor(0xFF111114.toInt())
+                drawBitmap(src, from, Rect(0,0,256,256), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            src.recycle()
+            return upload(out)
+        }
+        val low = part("police_side", 0f, .42f, 1f, .88f)
+        val cab = part("police_side", .22f, .10f, .78f, .42f)
+        val roofTop = part("police_top", .18f, .15f, .82f, .82f)
+        cars.add(listOf(
+            Geometry.box(0f,.62f,0f,1.55f,.55f,2.8f, intArrayOf(
+                part("police_rear", .02f,.42f,.98f,.90f), part("police_front", .02f,.42f,.98f,.90f),
+                low, low, dark, dark), tx=.92f, tz=.96f),
+            Geometry.box(0f,1.12f,.15f,1.35f,.45f,1.6f, intArrayOf(
+                part("police_rear", .15f,.08f,.85f,.40f), part("police_front", .15f,.08f,.85f,.40f),
+                cab, cab, roofTop, dark), tx=.8f, tz=.55f)
+        ) + wheels)
+
+        fun icon(bg: Long, text: String) = panel(1.2f, 0f, 1.2f, paintTexture { c,p ->
+            p.isAntiAlias = true
+            p.color = -1; c.drawCircle(128f,128f,124f,p)
+            p.color = bg.toInt(); c.drawCircle(128f,128f,108f,p)
+            p.color = -1; p.textSize = 150f; p.isFakeBoldText = true; p.textAlign = Paint.Align.CENTER
+            c.drawText(text, 128f, 180f, p)
+        })
+        shieldGeo = icon(0xFF0A7BE0, "S")
+        magnetGeo = icon(0xFFD90A1E, "M")
+        oil = Geometry.quad(-.9f,.03f,.9f, .9f,-.9f, paintTexture { c,p ->
+            p.color = 0xFF0C0A10.toInt(); c.drawOval(10f,30f,246f,226f,p)
+            p.color = 0xFF39304D.toInt(); c.drawOval(60f,70f,170f,130f,p)
+        }, 1f, 1f)
+        val stripes = paintTexture { c,p ->
+            c.drawColor(-1); p.color = 0xFFD90A1E.toInt(); p.strokeWidth = 45f
+            for (i in -4..8) c.drawLine(i*70f, 0f, i*70f-256f, 256f, p)
+        }
+        barrier = Geometry.box(0f,.7f,0f,1.7f,.55f,.25f, IntArray(6){stripes})
+        leg = Geometry.box(0f,.25f,0f,.18f,.5f,.4f, IntArray(6){dark})
+        fun speckle(base: Long, dot: Long) = paintTexture { c,p ->
+            c.drawColor(base.toInt()); p.color = dot.toInt()
+            val w = Random(3)
+            repeat(500) { c.drawCircle(w.nextFloat()*256f, w.nextFloat()*256f, 1f+w.nextFloat()*3f, p) }
+        }
+        sand = Geometry.quad(-90f,-.12f,0f, 90f,-5f, speckle(0xFFD9B36C, 0xFFB8904E), 24f, 1f)
+        snow = Geometry.quad(-90f,-.12f,0f, 90f,-5f, speckle(0xFFEEF3FA, 0xFFC8D6EA), 24f, 1f)
+        cactus = panel(1.8f, 0f, 3f, paintTexture { c,p ->
+            p.color = 0xFF2E7D32.toInt()
+            c.drawRoundRect(104f,10f,152f,256f,24f,24f,p)
+            c.drawRoundRect(30f,80f,70f,170f,20f,20f,p); c.drawRect(50f,135f,110f,170f,p)
+            c.drawRoundRect(186f,50f,226f,140f,20f,20f,p); c.drawRect(146f,105f,206f,140f,p)
+        }, true)
+        snowPine = panel(3.6f, 0f, 5f, paintTexture { c,p ->
+            p.color = 0xFF4E3524.toInt(); c.drawRect(116f,180f,140f,256f,p)
+            for (i in 0 until 4) {
+                val y = 10f + i*44f; val half = 45f + i*22f
+                for ((col, h) in listOf(0xFF1F4D3A to 80f, 0xFFF4F8FF to 34f)) {
+                    p.color = col.toInt()
+                    c.drawPath(Path().apply { moveTo(128f,y); lineTo(128f+half*h/80f,y+h); lineTo(128f-half*h/80f,y+h); close() }, p)
+                }
+            }
+        }, true)
         coinGeo = panel(1f, 0f, 1f, load("coin"))
 
         val shapes = listOf(true,false).map { panel(3.6f, 0f, 5f, treeTexture(it), true) }
@@ -289,7 +375,7 @@ class RacingRenderer(
 
         // aasman
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        set("uCurve",0f); set("uHill",0f); set("uFog",0f)
+        set("uCurve",0f); set("uHill",0f); set("uFog",0f); set("uBeam",0f)
         GLES20.glUniform3f(uniform("uLight"),1f,1f,1f)
         if (day < .35f && !raining) stars.forEach { draw(star,it.first,it.second,-150f) }
         if (!raining) {
@@ -302,12 +388,14 @@ class RacingRenderer(
         set("uCurve", sin(roadOffset*.007f)*.0032f)
         set("uHill", sin(roadOffset*.012f)*.0016f)
         set("uFog",1f)
+        set("uCar",playerX)
+        set("uBeam",1f-day)
         val light = (.3f+.7f*day)*dim
         GLES20.glUniform3f(uniform("uLight"), light, light, light + (1f-day)*.12f)
         for (i in 0 until 23) {
             val z = -100f + (i*5f+roadOffset).mod(115f)
             val zone = zoneAt(z)
-            draw(when (zone) { 1 -> water; 2 -> street; else -> ground },0f,0f,z)
+            draw(when (zone) { 1 -> water; 2 -> street; 3 -> sand; 4 -> snow; else -> ground },0f,0f,z)
             draw(road,0f,0f,z)
             if (zone == 1) for (x in listOf(-5.3f,5.3f)) {
                 draw(deck,x,-.72f,z-2.5f)
@@ -331,7 +419,11 @@ class RacingRenderer(
         }
         trees.forEach {
             val z = -95f+(it.z+roadOffset).mod(108f)
-            if (zoneAt(z) == 0) draw(it.geo, it.x, -.1f, z, it.size, it.size)
+            when (zoneAt(z)) {
+                0 -> draw(it.geo, it.x, -.1f, z, it.size, it.size)
+                3 -> if (it.z.toInt() % 4 == 0) draw(cactus, it.x, -.1f, z, it.size, it.size)
+                4 -> if (it.z.toInt() % 2 == 0) draw(snowPine, it.x, -.1f, z, it.size, it.size)
+            }
         }
         buildings.forEach {
             val z = -95f+(it.z+roadOffset).mod(108f)
@@ -341,9 +433,21 @@ class RacingRenderer(
         coinList.forEach {
             draw(coinGeo, it.x, .35f, it.z, abs(cos(clock*4f)).coerceAtLeast(.15f), 1f)
         }
-        cars[0].forEach { draw(it,playerX,0f,1.4f) }
+        items.forEach {
+            when (it.kind) {
+                0 -> draw(shieldGeo, it.x, .3f, it.z)
+                1 -> draw(magnetGeo, it.x, .3f, it.z)
+                2 -> draw(oil, it.x, 0f, it.z)
+                else -> {
+                    draw(barrier, it.x, 0f, it.z)
+                    draw(leg, it.x-.6f, 0f, it.z); draw(leg, it.x+.6f, 0f, it.z)
+                }
+            }
+        }
+        cars[playerCar].forEach { draw(it,playerX,0f,1.4f) }
+        if (shield) draw(shieldGeo, playerX, 1.7f, 1.4f, .6f, .6f)
 
-        set("uFog",0f); set("uCurve",0f); set("uHill",0f)
+        set("uFog",0f); set("uCurve",0f); set("uHill",0f); set("uBeam",0f)
         if (raining) {
             GLES20.glUniform3f(uniform("uLight"),.8f,.85f,1f)
             rain.forEach { draw(drop, it.first, (it.second-clock*18f).mod(12f), it.third) }
@@ -356,13 +460,16 @@ class RacingRenderer(
         val boost = nitro && fuel > 0f
         fuel = (fuel + dt * if (boost) -.25f else if (nitro) 0f else .07f).coerceIn(0f,1f)
         speed += ((if (boost) 55f else 34f)-speed)*dt*1.3f
-        playerX = (playerX+steer*dt*7f).coerceIn(-3f,3f)
+        slip = max(0f, slip-dt)
+        magnet = max(0f, magnet-dt)
+        val wobble = if (slip > 0f) sin(clock*14f)*3f else 0f
+        playerX = (playerX+(steer*(if (slip > 0f) 2f else 7f)+wobble)*dt).coerceIn(-3f,3f)
         roadOffset += speed*dt
         zoneTimer += dt
         if (zoneTimer >= 30f) {
             zoneTimer -= 30f
             // naya zone door se dikhna shuru hota hai
-            zones.add(roadOffset+100f to (zones.last().second+1)%3)
+            zones.add(roadOffset+100f to (zones.last().second+1)%5)
             if (zones.size > 3) zones.removeAt(0)
         }
         score += speed*dt*.8f
@@ -379,6 +486,11 @@ class RacingRenderer(
             val car = iterator.next()
             car.z += speed*dt*.72f
             if (car.z in (-1.3f-car.extraZ)..(4.1f+car.extraZ) && abs(car.x-playerX) < 1.65f+car.extraX) {
+                if (shield) {
+                    shield = false
+                    iterator.remove()
+                    continue
+                }
                 crashed = true
                 running = false
             }
@@ -396,10 +508,35 @@ class RacingRenderer(
         while (c.hasNext()) {
             val coin = c.next()
             coin.z += speed*dt
+            if (magnet > 0f && coin.z in -16f..3f) coin.x += (playerX-coin.x)*min(1f, dt*9f)
             if (abs(coin.z-1.4f) < 1.6f && abs(coin.x-playerX) < 1.2f) {
                 coins++
                 c.remove()
             } else if (coin.z > 7f) c.remove()
+        }
+        powerTimer += dt
+        if (powerTimer > 13f) {
+            powerTimer = 0f
+            items.add(Item(powerCount++ % 2, listOf(-2.2f,0f,2.2f).random(), -65f))
+        }
+        hazardTimer += dt
+        if (hazardTimer > 9f) {
+            hazardTimer = 0f
+            items.add(Item(2 + hazardCount++ % 2, listOf(-2.2f,0f,2.2f).random(), -65f))
+        }
+        val it = items.iterator()
+        while (it.hasNext()) {
+            val item = it.next()
+            item.z += speed*dt
+            if (abs(item.z-1.4f) < 1.5f && abs(item.x-playerX) < 1.4f) {
+                when (item.kind) {
+                    0 -> shield = true
+                    1 -> magnet = 8f
+                    2 -> slip = 1.5f
+                    else -> if (shield) shield = false else { crashed = true; running = false }
+                }
+                it.remove()
+            } else if (item.z > 7f) it.remove()
         }
     }
 
@@ -414,6 +551,12 @@ class RacingRenderer(
         zoneTimer = 0f
         coinTimer = 0f
         coinList.clear()
+        items.clear()
+        shield = false
+        magnet = 0f
+        slip = 0f
+        powerTimer = 5f
+        hazardTimer = 0f
         coins = 0
         distance = 0f
         zones.clear()
