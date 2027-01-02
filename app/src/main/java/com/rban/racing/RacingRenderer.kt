@@ -87,6 +87,13 @@ class RacingRenderer(
     @Volatile var nitroLevel = 0
     @Volatile var handling = 0
     private var aspect = 1.8f
+    // effects: chingari, dhuan, speed lines
+    private class Spark(var x: Float, var y: Float, var z: Float, val vx: Float, var vy: Float,
+                        val vz: Float, var life: Float, val size: Float, val kind: Int)
+    private val sparks = mutableListOf<Spark>()
+    private val glows = mutableListOf<Geometry>()
+    private lateinit var smoke: Geometry
+    private lateinit var streak: Geometry
     private lateinit var shadow: Geometry
     private lateinit var hills: Geometry
     private lateinit var haze: Geometry
@@ -164,7 +171,7 @@ class RacingRenderer(
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
             "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 w=uMVP*aPosition; vP=w.xz; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
-            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; uniform float uBeam; uniform float uCar; uniform float uCut; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<uCut) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; float a=-vP.y; float b=step(0.0,a)*clamp(1.0-a/24.0,0.0,1.0)*clamp(1.5-1.5*abs(vP.x-uCar)/(1.0+a*0.12),0.0,1.0)*uBeam; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f)+(c.rgb+0.15)*vec3(1.0,0.95,0.7)*b,c.a); }"
+            "precision mediump float; uniform sampler2D uTex; uniform float uShade; uniform float uFog; uniform vec3 uLight; uniform vec3 uSky; uniform float uBeam; uniform float uCar; uniform float uCut; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 c=texture2D(uTex,vUv); if(c.a<uCut) discard; float f=clamp((vD-30.0)/60.0,0.0,1.0)*uFog; float a=-vP.y; float b=step(0.0,a)*clamp(1.0-a/24.0,0.0,1.0)*clamp(1.5-1.5*abs(vP.x-uCar)/(1.0+a*0.12),0.0,1.0)*uBeam; gl_FragColor=vec4(mix(c.rgb*uShade*uLight,uSky,f)+(c.rgb+0.15)*vec3(1.0,0.95,0.7)*b,c.a); gl_FragColor.rgb=mix(vec3(dot(gl_FragColor.rgb,vec3(0.3,0.59,0.11))),gl_FragColor.rgb,1.35)*1.04; }"
         )
         GLES20.glUseProgram(program)
 
@@ -319,6 +326,16 @@ class RacingRenderer(
             p.shader = LinearGradient(0f,0f,0f,256f, 0x00FFFFFF, -1, Shader.TileMode.CLAMP)
             c.drawRect(0f,0f,256f,256f,p)
         })
+        fun glow(color: Long) = panel(1f, -.5f, .5f, paintTexture { c,p ->
+            p.shader = RadialGradient(128f,128f,128f, intArrayOf(-1, color.toInt(), color.toInt() and 0xFFFFFF),
+                floatArrayOf(0f,.35f,1f), Shader.TileMode.CLAMP)
+            c.drawRect(0f,0f,256f,256f,p)
+        })
+        glows.clear()
+        // 0 aag, 1 coin, 2 shield, 3 neon laal
+        listOf(0xFFFF7A00, 0xFFFFD000, 0xFF19B4FF, 0xFFFF1030).forEach { glows.add(glow(it)) }
+        smoke = glow(0xFF77777D)
+        streak = Geometry.box(0f,0f,0f,.04f,.04f,3f, IntArray(6){solid(0xFFBFE8FF)})
         shieldGeo = icon(0xFF0A7BE0, "S")
         magnetGeo = icon(0xFFD90A1E, "M")
         val stripes = paintTexture { c,p ->
@@ -387,7 +404,22 @@ class RacingRenderer(
         val now = System.nanoTime()
         val dt = if (lastTime == 0L) .016f else ((now-lastTime)/1e9f).coerceIn(0f,.05f)
         lastTime = now
-        if (!paused) clock += dt
+        if (!paused) {
+            clock += dt
+            val i = sparks.iterator()
+            while (i.hasNext()) {
+                val p = i.next()
+                p.x += p.vx*dt; p.y += p.vy*dt; p.z += p.vz*dt
+                if (p.kind < 4) p.vy -= 7f*dt
+                p.life -= dt
+                if (p.life <= 0f) i.remove()
+            }
+            if (running && !crashed && nitro && fuel > 0f) {
+                val side = if (Random.nextBoolean()) 1f else -1f
+                sparks.add(Spark(side*(3.5f+Random.nextFloat()*3f), .5f+Random.nextFloat()*3.5f, -30f,
+                    0f, 0f, 75f, .5f, 1f, 4))
+            }
+        }
         if (running && !crashed && !paused) update(dt)
 
         // 90 second ka din-raat, har minute ke aakhir mein baarish
@@ -475,6 +507,8 @@ class RacingRenderer(
             val z = -95f+(it.z+roadOffset).mod(108f)
             if (zoneAt(z) == 2) draw(it.geo, it.x, -.12f, z, 1f, it.size)
         }
+        // car ke neeche neon glow
+        soft(true) { draw(glows[3], playerX, .15f, 2.7f, 2.6f, .7f) }
         soft {
             traffic.forEach { draw(shadow, it.x, .03f, it.z, if (it.extraZ > 0f) 1.4f else 1f) }
             draw(shadow, playerX, .03f, 1.4f)
@@ -495,6 +529,19 @@ class RacingRenderer(
         }
         cars[playerCar].forEach { draw(it,playerX,0f,1.4f) }
         if (shield) draw(shieldGeo, playerX, 1.7f, 1.4f, .6f, .6f)
+        GLES20.glUniform3f(uniform("uLight"), 1f, 1f, 1f)
+        soft(true) {
+            if (running && nitro && fuel > 0f) for (x in listOf(-.4f,.4f)) {
+                val f = .6f + Random.nextFloat()*.35f
+                draw(glows[0], playerX+x, .5f, 3.05f, f, f)
+                draw(glows[2], playerX+x, .5f, 3.1f, f*.45f, f*.45f)
+            }
+            sparks.forEach {
+                if (it.kind >= 0 && it.kind < 4) draw(glows[it.kind], it.x, it.y, it.z, it.size, it.size)
+                if (it.kind == 4) draw(streak, it.x, it.y, it.z)
+            }
+        }
+        soft { sparks.forEach { if (it.kind == 5) draw(smoke, it.x, it.y, it.z, it.size*(2f-it.life), it.size*(2f-it.life)) } }
 
         set("uFog",0f); set("uCurve",0f); set("uHill",0f); set("uBeam",0f)
         if (raining) {
@@ -535,9 +582,11 @@ class RacingRenderer(
             if (car.z in (-1.3f-car.extraZ)..(4.1f+car.extraZ) && abs(car.x-playerX) < 1.65f+car.extraX) {
                 if (shield) {
                     shield = false
+                    burst(car.x, 1f, 1f, 2, 24, .6f)
                     iterator.remove()
                     continue
                 }
+                explode()
                 crashed = true
                 running = false
             }
@@ -558,6 +607,7 @@ class RacingRenderer(
             if (magnet > 0f && coin.z in -16f..3f) coin.x += (playerX-coin.x)*min(1f, dt*9f)
             if (abs(coin.z-1.4f) < 1.6f && abs(coin.x-playerX) < 1.2f) {
                 coins++
+                burst(coin.x, .8f, 1.4f, 1, 10, .3f)
                 c.remove()
             } else if (coin.z > 7f) c.remove()
         }
@@ -577,9 +627,9 @@ class RacingRenderer(
             item.z += speed*dt
             if (abs(item.z-1.4f) < 1.5f && abs(item.x-playerX) < 1.4f) {
                 when (item.kind) {
-                    0 -> shield = true
+                    0 -> { shield = true; burst(playerX, 1f, 1.4f, 2, 16, .5f) }
                     1 -> magnet = 8f
-                    else -> if (shield) shield = false else { crashed = true; running = false }
+                    else -> if (shield) shield = false else { explode(); crashed = true; running = false }
                 }
                 it.remove()
             } else if (item.z > 7f) it.remove()
@@ -598,6 +648,7 @@ class RacingRenderer(
         coinTimer = 0f
         coinList.clear()
         items.clear()
+        sparks.clear()
         shield = false
         magnet = 0f
         powerTimer = 5f
@@ -616,15 +667,32 @@ class RacingRenderer(
     }
 
     // halki transparent cheezein (parchhai, dhund)
-    private fun soft(block: () -> Unit) {
+    private fun soft(glow: Boolean = false, block: () -> Unit) {
         set("uCut",.02f)
         GLES20.glEnable(GLES20.GL_BLEND)
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, if (glow) GLES20.GL_ONE else GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
         block()
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)
         set("uCut",.5f)
+    }
+
+    private fun burst(x: Float, y: Float, z: Float, kind: Int, count: Int, size: Float) {
+        repeat(count) {
+            fun r() = Random.nextFloat()*2f - 1f
+            sparks.add(Spark(x, y, z, r()*4f, 1f+Random.nextFloat()*4f, r()*3f,
+                .4f+Random.nextFloat()*.5f, size, kind))
+        }
+    }
+
+    private fun explode() {
+        burst(playerX, .8f, .8f, 0, 40, .9f)
+        burst(playerX, .8f, .8f, 1, 20, .4f)
+        repeat(12) {
+            sparks.add(Spark(playerX+Random.nextFloat()-.5f, .6f, .6f, Random.nextFloat()-.5f,
+                .6f+Random.nextFloat(), 0f, 1f+Random.nextFloat()*.8f, 1f, 5))
+        }
     }
 
     private fun createProgram(vertex: String, fragment: String): Int {
