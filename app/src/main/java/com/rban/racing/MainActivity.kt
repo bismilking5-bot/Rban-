@@ -423,6 +423,14 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         add(label("* Audio abhi game mein nahi hai", 12f, Color.GRAY))
+        if (settingsFrom == Screen.MENU) add(row().apply {
+            add(button("BACKUP") {
+                pickFile(android.content.Intent.ACTION_CREATE_DOCUMENT, 1)
+            }, dp(150), dp(46))
+            add(button("RESTORE") {
+                pickFile(android.content.Intent.ACTION_OPEN_DOCUMENT, 2)
+            }, dp(150), dp(46))
+        })
         add(row().apply {
             add(button("RESET") {
                 val edit = prefs.edit()
@@ -496,6 +504,55 @@ class MainActivity : Activity(), SensorEventListener {
             })
         }
         add(button("BACK") { present(garage(car)) }, dp(180), dp(44))
+    }
+
+    // ---------- Backup / Restore ----------
+    private val saveKeys = listOf("best", "bestM", "coins", "car") +
+        (0..3).flatMap { listOf("engine$it", "nitro$it", "handling$it") }
+
+    private fun pickFile(action: String, code: Int) {
+        val intent = android.content.Intent(action)
+            .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .setType(if (code == 1) "application/json" else "*/*")
+        if (code == 1) intent.putExtra(android.content.Intent.EXTRA_TITLE, "rban_backup.json")
+        try { startActivityForResult(intent, code) } catch (e: Exception) { toast("File picker nahi mila") }
+    }
+
+    private fun toast(text: String) =
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show()
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        try {
+            if (requestCode == 1) {
+                val json = org.json.JSONObject()
+                saveKeys.forEach { json.put(it, prefs.getInt(it, 0)) }
+                (1..3).forEach { json.put("owned$it", prefs.getBoolean("owned$it", false)) }
+                contentResolver.openOutputStream(uri)!!.use { it.write(json.toString().toByteArray()) }
+                toast("Backup save ho gaya")
+            } else {
+                val json = org.json.JSONObject(
+                    contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+                require(json.has("coins"))
+                val edit = prefs.edit()
+                saveKeys.forEach {
+                    val max = when {
+                        it == "car" -> 3
+                        it.startsWith("engine") || it.startsWith("nitro") || it.startsWith("handling") -> 5
+                        else -> Int.MAX_VALUE
+                    }
+                    edit.putInt(it, json.optInt(it, 0).coerceIn(0, max))
+                }
+                (1..3).forEach { edit.putBoolean("owned$it", json.optBoolean("owned$it", false)) }
+                edit.apply()
+                show(Screen.MENU)
+                toast("Progress wapas aa gayi")
+            }
+        } catch (e: Exception) {
+            toast("Ye backup file sahi nahi hai")
+        }
     }
 
     // ---------- Lifecycle ----------
