@@ -97,6 +97,20 @@ class RacingRenderer(
     private class Pbr(val road: Geometry, val water: Geometry, val peak: Geometry,
                       val blocks: List<Geometry>, val plants: Map<Int, Geometry>, val skies: List<Geometry>)
     private var pbr: Pbr? = null
+    private var storm3d: List<Geometry>? = null
+
+    // assets/storm.bin: har vertex ke x,y,z,u,v (float)
+    private fun loadStorm(): List<Geometry> {
+        val bytes = context.assets.open("storm.bin").use { it.readBytes() }
+        val data = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        val count = data.limit()/5
+        val v = FloatArray(count*3); val uv = FloatArray(count*2)
+        for (i in 0 until count) {
+            for (k in 0..2) v[i*3+k] = data.get(i*5+k)
+            for (k in 0..1) uv[i*2+k] = data.get(i*5+3+k)
+        }
+        return listOf(Geometry(v, uv, intArrayOf(load("storm_paint")), floatArrayOf(1f), count))
+    }
 
     private fun photoTex(name: String, w: Int, h: Int, fromTop: Float = 0f): Int {
         val src = context.assets.open("textures/$name.png").use { BitmapFactory.decodeStream(it) }
@@ -252,6 +266,7 @@ class RacingRenderer(
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         pbr = null
+        storm3d = null
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
             "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 w=uMVP*aPosition; vP=w.xz; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
@@ -672,6 +687,9 @@ class RacingRenderer(
             draw(moon, cos(angle)*65f, -sin(angle)*45f, -150f)
         }
         val p = if (detail == 4) pbr ?: loadPbr().also { pbr = it } else null
+        // PBR mein Yellow Storm asli 3D model hai
+        val heroCar = if (detail == 4 && playerCar == 6) storm3d ?: loadStorm().also { storm3d = it }
+            else cars[playerCar]
         set("uCut",.5f); set("uAlpha",1f); set("uGloss",0f)
         if (p != null) {
             set("uUltra",0f)
@@ -772,7 +790,7 @@ class RacingRenderer(
             GLES20.glDisable(GLES20.GL_DEPTH_TEST)
             soft {
                 set("uCut",.5f); set("uAlpha", if (p != null) .1f else .25f)
-                cars[playerCar].forEach { draw(it,playerX,0f,1.4f,1f,-1f) }
+                heroCar.forEach { draw(it,playerX,0f,1.4f,1f,-1f) }
                 set("uAlpha",1f)
             }
             GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -839,7 +857,7 @@ class RacingRenderer(
                 }
             }
         }
-        (if (low) lowCars[playerCar] else cars[playerCar]).forEach {
+        (if (low) lowCars[playerCar] else heroCar).forEach {
             draw(it,playerX,0f,1.4f, yaw = if (detail == 4) -steer*5f else 0f, roll = lean, pitch = dive)
         }
         if (realistic) soft(true) {
