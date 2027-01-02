@@ -47,6 +47,14 @@ class MainActivity : Activity(), SensorEventListener {
     private val distanceText by lazy { label("0.0 KM", 12f) }
 
     private var lastScore = 0
+    private lateinit var arrows: View
+    private lateinit var wheel: SteeringWheel
+    private lateinit var gearBox: View
+    private lateinit var brakeButton: View
+    private val gearText by lazy { label("GEAR 1", 16f) }
+    private val gearSpeeds = floatArrayOf(.6f, .8f, .95f, 1.08f, 1.2f)
+    private var gear = 0
+    private var braking = false
     private var notch = 0
     private var banked = 0
     private var buttonSteer = 0f
@@ -135,10 +143,25 @@ class MainActivity : Activity(), SensorEventListener {
         val left = button("◀")
         val right = button("▶")
         val nitro = button("NITRO", true)
-        at(row().apply {
+        arrows = row().apply {
             add(left, dp(92), dp(68), 6)
             add(right, dp(92), dp(68), 6)
-        }, -2, -2, Gravity.BOTTOM or Gravity.START)
+        }
+        at(arrows, -2, -2, Gravity.BOTTOM or Gravity.START)
+
+        // REAL controls: steering, gear aur brake
+        wheel = SteeringWheel(context) { steer(it) }
+        at(wheel, dp(160), dp(160), Gravity.BOTTOM or Gravity.START, 20, 10)
+        gearBox = column().apply {
+            background = box(0xCC1A1A1E.toInt(), 0xCC0B0B0D.toInt())
+            add(button("▲") { shift(1) }, dp(70), dp(42), 2)
+            add(gearText, gap = 0)
+            add(button("▼") { shift(-1) }, dp(70), dp(42), 2)
+        }
+        at(gearBox, -2, -2, Gravity.BOTTOM or Gravity.END, 154, 12)
+        brakeButton = button("BRAKE")
+        at(brakeButton, dp(84), dp(68), Gravity.BOTTOM or Gravity.END, 248, 18)
+        bindHold(brakeButton, { braking = true; drive() }, { braking = false; drive() })
         at(nitro, dp(120), dp(68), Gravity.BOTTOM or Gravity.END, 22, 18)
         bindHold(left, { steer(-1f) }, { steer(0f) })
         bindHold(right, { steer(1f) }, { steer(0f) })
@@ -151,7 +174,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     override fun onSensorChanged(e: SensorEvent) {
-        if (screen != Screen.PLAYING || buttonSteer != 0f || !prefs.getBoolean("tilt", false)) return
+        if (screen != Screen.PLAYING || realControls() || buttonSteer != 0f || !prefs.getBoolean("tilt", false)) return
         @Suppress("DEPRECATION")
         val flip = if (windowManager.defaultDisplay.rotation == Surface.ROTATION_270) -1f else 1f
         val tilt = (e.values[1] * flip / 3.5f).coerceIn(-1f, 1f)
@@ -164,6 +187,19 @@ class MainActivity : Activity(), SensorEventListener {
         val now = gameView.coins
         prefs.edit().putInt("coins", prefs.getInt("coins", 0) + now - banked).apply()
         banked = now
+    }
+
+    private fun realControls() = prefs.getInt("controls", 0) == 1
+
+    private fun shift(step: Int) {
+        gear = (gear + step).coerceIn(0, gearSpeeds.size - 1)
+        drive()
+    }
+
+    private fun drive() {
+        gearText.text = "GEAR ${gear + 1}"
+        if (realControls()) gameView.setDrive(gearSpeeds[gear], braking)
+        else gameView.setDrive(1f, false)
     }
 
     private fun coinChip(value: android.widget.TextView, total: android.widget.TextView?) = row().apply {
@@ -205,7 +241,7 @@ class MainActivity : Activity(), SensorEventListener {
         distanceText.text = "%.1f KM".format(metres / 1000f)
         distanceBar.progress = metres % 1000
         // UI camera shake: nitro chalte waqt
-        val boosting = prefs.getBoolean("shake", true) && speed > 38f + 1.4f * level(prefs.getInt("car", 0), "engine")
+        val boosting = prefs.getBoolean("shake", true) && speed > 42f + 1.4f * level(prefs.getInt("car", 0), "engine")
         if (boosting) shake(3) else resetShake()
         if (crashed) {
             if (lastScore > prefs.getInt("best", 0)) prefs.edit().putInt("best", lastScore).apply()
@@ -252,6 +288,10 @@ class MainActivity : Activity(), SensorEventListener {
         gameView.startRace {
             lastScore = 0
             banked = 0
+            gear = 0
+            braking = false
+            wheel.turn(0f)
+            drive()
             show(Screen.PLAYING)
         }
     }
@@ -271,6 +311,9 @@ class MainActivity : Activity(), SensorEventListener {
         if (next == Screen.PLAYING) gameView.setPaused(false)
         if (next == Screen.PAUSED) {
             gameView.setPaused(true)
+            wheel.turn(0f)
+            braking = false
+            drive()
             gameView.setSteer(0f)
             gameView.setNitro(false)
         }
@@ -421,6 +464,7 @@ class MainActivity : Activity(), SensorEventListener {
         toggle("Vibration", "vibration", true)
         toggle("Show FPS", "showFps", false)
         toggle("Speedometer", "speedo", true)
+        choice("Controls", "controls", listOf("BUTTONS", "REAL"), 0)
         toggle("Tilt control", "tilt", false)
         for ((name, key) in listOf("Music*" to "music", "Effects*" to "sfx")) {
             add(row().apply {
@@ -450,7 +494,7 @@ class MainActivity : Activity(), SensorEventListener {
         add(row().apply {
             add(button("RESET") {
                 val edit = prefs.edit()
-                listOf("difficulty","quality","fps","shake","vibration","showFps","speedo","tilt","music","sfx")
+                listOf("difficulty","quality","fps","shake","vibration","showFps","speedo","tilt","controls","music","sfx")
                     .forEach { edit.remove(it) }
                 edit.apply()
                 applySettings()
@@ -461,6 +505,10 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun applySettings() {
+        val real = realControls()
+        arrows.visibility = if (real) View.GONE else View.VISIBLE
+        for (v in listOf(wheel, gearBox, brakeButton)) v.visibility = if (real) View.VISIBLE else View.GONE
+        drive()
         gameView.setSpawnInterval(floatArrayOf(2.1f, 1.65f, 1.3f)[prefs.getInt("difficulty", 1)])
         gameView.quality = floatArrayOf(.55f, .75f, 1f)[prefs.getInt("quality", 2)]
         val fps = intArrayOf(30, 60, 90, 120)[prefs.getInt("fps", 3)]
