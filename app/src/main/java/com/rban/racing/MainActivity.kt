@@ -47,6 +47,7 @@ class MainActivity : Activity(), SensorEventListener {
     private val distanceText by lazy { label("0.0 KM", 12f) }
 
     private var lastScore = 0
+    private var notch = 0
     private var banked = 0
     private var buttonSteer = 0f
     private val powerText by lazy { label("", 14f, 0xFF66CCFF.toInt()) }
@@ -60,12 +61,27 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // notch wali jagah tak full screen
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply {
+            layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
         gameView = RacingGLView(this)
         root = FrameLayout(this).apply { setBackgroundColor(BLACK) }
         root.addView(gameView, FrameLayout.LayoutParams(-1, -1))
         hud = buildHud()
         root.addView(hud, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.let {
+                val width = maxOf(it.safeInsetLeft, it.safeInsetRight)
+                hud.setPadding(it.safeInsetLeft, 0, it.safeInsetRight, 0)
+                if (width != notch) {
+                    notch = width
+                    if (screen == Screen.MENU || screen == Screen.GARAGE) root.post { show(screen) }
+                }
+            }
+            insets
+        }
         gameView.onHudUpdate = { speed, score, crashed -> runOnUiThread { onFrame(speed, score, crashed) } }
         applySettings()
         show(Screen.MENU)
@@ -292,7 +308,7 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun FrameLayout.at(v: View, g: Int, w: Int = -2, h: Int = -2, x: Int = 14, y: Int = 8) =
-        addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(x), dp(y), dp(x), dp(y)) })
+        addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(x) + notch, dp(y), dp(x) + notch, dp(y)) })
 
     // showroom: garage background + selected car
     private fun showroom(car: Int) = FrameLayout(this).apply {
