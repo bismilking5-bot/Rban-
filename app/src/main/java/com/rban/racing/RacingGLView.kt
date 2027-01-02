@@ -24,6 +24,12 @@ class RacingGLView(context: Context) : GLSurfaceView(context), Choreographer.Fra
             gameRenderer.handling = handling
         }
     }
+    fun setDrive(gearFactor: Float, braking: Boolean) {
+        queueEvent {
+            gameRenderer.gearFactor = gearFactor
+            gameRenderer.braking = braking
+        }
+    }
     private var nextFrame = 0L
 
     init {
