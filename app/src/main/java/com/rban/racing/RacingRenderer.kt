@@ -89,9 +89,40 @@ class RacingRenderer(
     // real controls (1f / false = normal)
     @Volatile var gearFactor = 1f
     // ULTRA graphics: realistic biomes
-    @Volatile var detail = 2   // 0 low, 1 medium, 2 high, 3 ultra
+    @Volatile var detail = 2   // 0 low, 1 medium, 2 high, 3 ultra, 4 pbr
     private val low get() = detail == 0
-    private val realistic get() = detail == 3
+    private val realistic get() = detail >= 3
+
+    // PBR: photo wali sadak, imaratein, ped aur aasman
+    private class Pbr(val road: Geometry, val water: Geometry, val peak: Geometry,
+                      val blocks: List<Geometry>, val plants: Map<Int, Geometry>, val skies: List<Geometry>)
+    private var pbr: Pbr? = null
+
+    private fun photoTex(name: String, w: Int, h: Int, fromTop: Float = 0f): Int {
+        val src = context.assets.open("textures/$name.png").use { BitmapFactory.decodeStream(it) }
+        val top = (src.height*fromTop).toInt()
+        val cut = Bitmap.createBitmap(src, 0, top, src.width, src.height-top)
+        return upload(Bitmap.createScaledBitmap(cut, w, h, true))
+    }
+
+    private fun loadPbr(): Pbr {
+        fun tex(name: String) = photoTex(name, 512, 512)
+        val roof = solid(0xFF2B2C31)
+        val rock = tex("real_rock")
+        return Pbr(
+            Geometry.quad(-5f,0f,0f, 5f,-5f, tex("real_road"), 2f, 1f),
+            Geometry.quad(-90f,-1.6f,0f, 90f,-5f, tex("real_water"), 18f, 1f),
+            Geometry.box(0f,.5f,0f,1f,1f,1f, IntArray(6){rock}, tx=.08f, tz=.08f),
+            listOf("facade_glass","facade_brick","facade_concrete").map {
+                val f = tex(it)
+                Geometry.box(0f,.5f,0f,4f,1f,4f, intArrayOf(f,f,f,f,roof,roof))
+            },
+            mapOf(0 to panel(4.2f,0f,5f,tex("tree"),true), 3 to panel(2.6f,0f,3.6f,tex("cactus"),true),
+                4 to panel(3.6f,0f,5f,tex("pine_snow"),true)),
+            listOf("sky_day","sky_evening","sky_night").map {
+                panel(430f,-8f,80f, photoTex(it, 1024, 256, .55f))
+            })
+    }
     // LOW: bina photo ke seedhe 3D shapes
     private val lowCars = mutableListOf<List<Geometry>>()
     private val lowBlocks = mutableListOf<Geometry>()
@@ -191,6 +222,7 @@ class RacingRenderer(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        pbr = null
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         program = createProgram(
             "attribute vec4 aPosition; attribute vec2 aUv; uniform mat4 uMVP; uniform mat4 uVP; uniform float uScroll; uniform float uCurve; uniform float uHill; varying vec2 vUv; varying float vD; varying vec2 vP; void main(){ vec4 w=uMVP*aPosition; vP=w.xz; float d=max(0.0,-w.z); w.x+=uCurve*d*d; w.y+=uHill*d*d; vD=d; vUv=aUv+vec2(0.0,uScroll); gl_Position=uVP*w; }",
@@ -598,13 +630,19 @@ class RacingRenderer(
             draw(sun, -cos(angle)*65f, sin(angle)*45f, -150f)
             draw(moon, cos(angle)*65f, -sin(angle)*45f, -150f)
         }
+        val p = if (detail == 4) pbr ?: loadPbr().also { pbr = it } else null
         set("uCut",.5f); set("uAlpha",1f); set("uGloss",0f)
+        if (p != null) {
+            set("uUltra",0f)
+            GLES20.glUniform3f(uniform("uLight"), dim, dim, dim)
+            draw(p.skies[if (day > .65f) 0 else if (day > .25f) 1 else 2], -playerX*.6f, 0f, -145f)
+        }
         set("uUltra", if (realistic) 1f else 0f)
         GLES20.glUniform3f(uniform("uLight"), sky[0]*.6f+.35f*day+.05f, sky[1]*.6f+.35f*day+.05f, sky[2]*.6f+.35f*day+.08f)
-        if (!low) draw(hills, -playerX*.6f, 0f, -140f)
+        if (!low && p == null) draw(hills, -playerX*.6f, 0f, -140f)
         GLES20.glUniform3f(uniform("uLight"), min(1f,sky[0]*1.15f+.05f), min(1f,sky[1]*1.15f+.05f), min(1f,sky[2]*1.1f+.05f))
-        if (!low) soft { draw(haze,0f,0f,-130f) }
-        if (realistic) {
+        if (!low && p == null) soft { draw(haze,0f,0f,-130f) }
+        if (realistic && p == null) {
             // shaam ki naarangi roshni
             GLES20.glUniform3f(uniform("uLight"), 1f, .45f, .2f)
             soft { set("uAlpha",.55f); draw(haze,0f,3f,-135f); set("uAlpha",1f) }
@@ -622,11 +660,11 @@ class RacingRenderer(
         for (i in 0 until 23) {
             val z = -100f + (i*5f+roadOffset).mod(115f)
             val zone = zoneAt(z)
-            draw(lowGround.getOrNull(zone).takeIf { low } ?: realGround[zone].takeIf { realistic } ?: when (zone) { 1 -> water; 2 -> street; 3 -> sand; 4 -> snow; else -> ground },0f,0f,z)
+            draw(p?.water.takeIf { zone == 1 } ?: lowGround.getOrNull(zone).takeIf { low } ?: realGround[zone].takeIf { realistic } ?: when (zone) { 1 -> water; 2 -> street; 3 -> sand; 4 -> snow; else -> ground },0f,0f,z)
             if (low) {
                 draw(lowRoad,0f,0f,z)
                 for (x in listOf(-1.1f,1.1f)) draw(lowLane,x,.03f,z-2.5f)
-            } else draw(road,0f,0f,z)
+            } else draw(p?.road ?: road,0f,0f,z)
             if (zone != 1) for (x in listOf(-5.35f,5.35f)) {
                 draw(rail,x,.55f,z-2.5f)
                 draw(post,x,.1f,z)
@@ -656,6 +694,10 @@ class RacingRenderer(
             val zn = zoneAt(z)
             if (low) {
                 if (zn == 0 || zn == 3 || zn == 4) lowTree.forEach { part -> draw(part, it.x, -.1f, z, it.size, it.size) }
+            } else if (p != null) {
+                val plant = p.plants[zn]
+                if (plant != null && (zn == 0 || it.z.toInt() % (if (zn == 3) 4 else 2) == 0))
+                    draw(plant, it.x, -.15f, z, it.size, it.size)
             } else when (zn) {
                 0 -> draw(it.geo, it.x, -.1f, z, it.size, it.size)
                 3 -> if (it.z.toInt() % 4 == 0) draw(cactus, it.x, -.1f, z, it.size, it.size)
@@ -668,8 +710,8 @@ class RacingRenderer(
                 val z = -100f + (i*10f + side*3f + roadOffset).mod(120f)
                 val zn = zoneAt(z)
                 if (zn == 0 || zn == 3 || zn == 4) {
-                    draw(peak, side*(27f + i*7 % 9), -.5f, z, 11f + i % 4 * 2f, 6f + i*5 % 7)
-                    draw(peak, side*(23f + i*3 % 5), -.5f, z+4f, 6f, 3f + i % 3)
+                    draw(p?.peak ?: peak, side*(27f + i*7 % 9), -.5f, z, 11f + i % 4 * 2f, 6f + i*5 % 7)
+                    draw(p?.peak ?: peak, side*(23f + i*3 % 5), -.5f, z+4f, 6f, 3f + i % 3)
                 }
             }
             // geeli sadak: paani aur car ka reflection
@@ -706,7 +748,14 @@ class RacingRenderer(
         }
         buildings.forEachIndexed { n, it ->
             val z = -95f+(it.z+roadOffset).mod(108f)
-            if (zoneAt(z) == 2) draw(if (low) lowBlocks[n % 3] else it.geo, it.x, -.12f, z, 1f, it.size)
+            if (zoneAt(z) == 2) {
+                if (p == null) draw(if (low) lowBlocks[n % 3] else it.geo, it.x, -.12f, z, 1f, it.size)
+                else {
+                    // photo na khinche, isliye manzilein ek ke upar ek
+                    val floors = max(1, (it.size/4f).toInt())
+                    for (k in 0 until floors) draw(p.blocks[n % 3], it.x, -.12f + k*4f, z, 1f, 4f)
+                }
+            }
         }
         if (!low) for (pass in 0..(if (realistic) 1 else 0)) soft {
             traffic.forEach { draw(shadow, it.x, .03f, it.z, if (it.extraZ > 0f) 1.4f else 1f) }
