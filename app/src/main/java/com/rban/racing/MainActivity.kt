@@ -3,6 +3,11 @@ package com.rban.racing
 import android.app.Activity
 import android.content.Context
 import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.view.Surface
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -20,7 +25,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import kotlin.random.Random
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), SensorEventListener {
     private enum class Screen { MENU, SETTINGS, GARAGE, PLAYING, PAUSED, OVER }
 
     private val prefs by lazy { getSharedPreferences("rban", Context.MODE_PRIVATE) }
@@ -41,6 +46,11 @@ class MainActivity : Activity() {
     private val distanceText by lazy { label("0.0 KM", 12f) }
 
     private var lastScore = 0
+    private var banked = 0
+    private var buttonSteer = 0f
+    private val powerText by lazy { label("", 14f, 0xFF66CCFF.toInt()) }
+    private val sensors by lazy { getSystemService(Context.SENSOR_SERVICE) as SensorManager }
+    private val prices = intArrayOf(0, 200, 500)
     private var frames = 0
     private var fpsStart = 0L
 
@@ -66,6 +76,7 @@ class MainActivity : Activity() {
             background = box(0xCC1A1A1E.toInt(), 0xCC0B0B0D.toInt())
             add(scoreText)
             add(coinText)
+            add(powerText)
             add(fpsText)
         }, -2, -2, Gravity.TOP or Gravity.START)
 
@@ -108,9 +119,30 @@ class MainActivity : Activity() {
             add(right, dp(92), dp(68), 6)
         }, -2, -2, Gravity.BOTTOM or Gravity.START)
         at(nitro, dp(120), dp(68), Gravity.BOTTOM or Gravity.END, 22, 18)
-        bindHold(left, { gameView.setSteer(-1f) }, { gameView.setSteer(0f) })
-        bindHold(right, { gameView.setSteer(1f) }, { gameView.setSteer(0f) })
+        bindHold(left, { steer(-1f) }, { steer(0f) })
+        bindHold(right, { steer(1f) }, { steer(0f) })
         bindHold(nitro, { gameView.setNitro(true) }, { gameView.setNitro(false) })
+    }
+
+    private fun steer(value: Float) {
+        buttonSteer = value
+        gameView.setSteer(value)
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (screen != Screen.PLAYING || buttonSteer != 0f || !prefs.getBoolean("tilt", false)) return
+        @Suppress("DEPRECATION")
+        val flip = if (windowManager.defaultDisplay.rotation == Surface.ROTATION_270) -1f else 1f
+        val tilt = (e.values[1] * flip / 3.5f).coerceIn(-1f, 1f)
+        gameView.setSteer(if (kotlin.math.abs(tilt) < .1f) 0f else tilt)
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun bankCoins() {
+        val now = gameView.coins
+        prefs.edit().putInt("coins", prefs.getInt("coins", 0) + now - banked).apply()
+        banked = now
     }
 
     private fun bindHold(view: View, down: () -> Unit, up: () -> Unit) {
@@ -137,6 +169,8 @@ class MainActivity : Activity() {
         scoreText.text = "SCORE $lastScore"
         nitroBar.progress = (gameView.nitroFuel * 1000).toInt()
         coinText.text = "COINS ${gameView.coins}"
+        powerText.text = listOfNotNull(if (gameView.shield) "SHIELD" else null,
+            if (gameView.magnet > 0f) "MAGNET ${gameView.magnet.toInt() + 1}s" else null).joinToString("  ")
         val metres = gameView.distance.toInt()
         distanceText.text = "%.1f KM".format(metres / 1000f)
         distanceBar.progress = metres % 1000
@@ -145,7 +179,6 @@ class MainActivity : Activity() {
         if (boosting) shake(3) else resetShake()
         if (crashed) {
             if (lastScore > prefs.getInt("best", 0)) prefs.edit().putInt("best", lastScore).apply()
-            prefs.edit().putInt("coins", prefs.getInt("coins", 0) + gameView.coins).apply()
             vibrate()
             show(Screen.OVER)
             if (prefs.getBoolean("shake", true)) crashShake(10)
@@ -186,6 +219,7 @@ class MainActivity : Activity() {
         overlay = null
         gameView.startRace {
             lastScore = 0
+            banked = 0
             show(Screen.PLAYING)
         }
     }
@@ -197,6 +231,7 @@ class MainActivity : Activity() {
 
     private fun show(next: Screen) {
         screen = next
+        if (next == Screen.PAUSED || next == Screen.OVER) bankCoins()
         overlay?.let { root.removeView(it) }
         overlay = null
         resetShake()
@@ -207,10 +242,11 @@ class MainActivity : Activity() {
             gameView.setSteer(0f)
             gameView.setNitro(false)
         }
+        gameView.setCar(prefs.getInt("car", 0))
         val view = when (next) {
             Screen.MENU -> menu()
             Screen.SETTINGS -> settings()
-            Screen.GARAGE -> garage(0)
+            Screen.GARAGE -> garage(prefs.getInt("car", 0))
             Screen.PAUSED -> pauseMenu()
             Screen.OVER -> gameOver()
             Screen.PLAYING -> return
@@ -315,6 +351,7 @@ class MainActivity : Activity() {
         toggle("Vibration", "vibration", true)
         toggle("Show FPS", "showFps", false)
         toggle("Speedometer", "speedo", true)
+        toggle("Tilt control", "tilt", false)
         for ((name, key) in listOf("Music*" to "music", "Effects*" to "sfx")) {
             add(row().apply {
                 add(label(name).apply { gravity = Gravity.START }, dp(130))
@@ -334,9 +371,10 @@ class MainActivity : Activity() {
         add(label("* Audio abhi game mein nahi hai", 12f, Color.GRAY))
         add(row().apply {
             add(button("RESET") {
-                val best = prefs.getInt("best", 0)
-                val total = prefs.getInt("coins", 0)
-                prefs.edit().clear().putInt("best", best).putInt("coins", total).apply()
+                val edit = prefs.edit()
+                listOf("difficulty","quality","fps","shake","vibration","showFps","speedo","tilt","music","sfx")
+                    .forEach { edit.remove(it) }
+                edit.apply()
                 applySettings()
                 show(Screen.SETTINGS)
             }, dp(150), dp(46))
@@ -356,35 +394,44 @@ class MainActivity : Activity() {
 
     // ---------- Garage ----------
     private fun garage(index: Int): View = FrameLayout(this).apply {
-        // Sirf red car playable hai; baaki placeholder
         val names = listOf("RED FURY", "BLUE BOLT", "GOLD RUSH")
         val colors = intArrayOf(RED, 0xFF0A55E0.toInt(), 0xFFF2B200.toInt())
-        val unlocked = index == 0
+        val unlocked = index == 0 || prefs.getBoolean("owned$index", false)
+        val total = prefs.getInt("coins", 0)
+        gameView.setCar(index)
         fun at(v: View, g: Int, w: Int = -2, h: Int = -2) =
             addView(v, FrameLayout.LayoutParams(w, h, g).apply { setMargins(dp(20), dp(10), dp(20), dp(10)) })
         fun go(i: Int) = present(garage((i + names.size) % names.size))
 
         at(column().apply {
-            add(label("GARAGE", 26f, RED))
+            add(label("GARAGE  •  COINS $total", 22f, RED))
             add(row().apply {
                 names.forEachIndexed { i, n ->
-                    val card = button(if (i == 0) n else "$n\nLOCKED") { go(i) }
+                    val card = button(if (i == 0 || prefs.getBoolean("owned$i", false)) n else "$n\n${prices[i]} COINS") { go(i) }
                     card.textSize = 13f
                     card.background = box(GREY, BLACK, if (i == index) colors[i] else Color.DKGRAY)
                     add(card, dp(130), dp(54))
                 }
             })
         }, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        // red car: peeche ka live 3D view hi preview hai
-        if (!unlocked) at(label("🔒 LOCKED", 28f).apply {
-            background = box(colors[index] and 0x66FFFFFF, BLACK, colors[index])
-        }, Gravity.CENTER, dp(260), dp(130))
         at(button("‹ PREV") { go(index - 1) }, Gravity.CENTER_VERTICAL or Gravity.START, dp(100), dp(56))
         at(button("NEXT ›") { go(index + 1) }, Gravity.CENTER_VERTICAL or Gravity.END, dp(100), dp(56))
         at(button("BACK") { show(Screen.MENU) }, Gravity.BOTTOM or Gravity.START, dp(120), dp(48))
         at(label(names[index], 22f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-        at(button(if (unlocked) "SELECTED ✓" else "LOCKED", unlocked).apply { isEnabled = unlocked },
-            Gravity.BOTTOM or Gravity.END, dp(140), dp(48))
+        val selected = prefs.getInt("car", 0) == index
+        val action = button(when {
+            selected -> "SELECTED ✓"
+            unlocked -> "SELECT"
+            else -> "BUY ${prices[index]}"
+        }, true) {
+            if (unlocked) prefs.edit().putInt("car", index).apply()
+            else prefs.edit().putInt("coins", total - prices[index]).putBoolean("owned$index", true)
+                .putInt("car", index).apply()
+            go(index)
+        }
+        action.isEnabled = !selected && (unlocked || total >= prices[index])
+        action.alpha = if (unlocked || total >= prices[index]) 1f else .5f
+        at(action, Gravity.BOTTOM or Gravity.END, dp(140), dp(48))
     }
 
     // ---------- Lifecycle ----------
@@ -409,11 +456,18 @@ class MainActivity : Activity() {
             View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
     }
 
-    override fun onResume() { super.onResume(); gameView.onResume() }
+    override fun onResume() {
+        super.onResume()
+        gameView.onResume()
+        sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+            sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        }
+    }
 
     override fun onPause() {
         if (screen == Screen.PLAYING) show(Screen.PAUSED)
         gameView.onPause()
+        sensors.unregisterListener(this)
         super.onPause()
     }
 }
